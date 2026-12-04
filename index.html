@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#efe9e1">
+<link rel="icon" href="data:,">
+<title>Gate 0</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three-0.187.0/build/three.module.js",
+    "three/addons/": "./vendor/three-0.187.0/examples/jsm/",
+    "three-mesh-bvh": "./vendor/three-mesh-bvh-0.9.18/index.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+
+<section id="cover" aria-live="polite">
+  <div class="cover-inner">
+    <p class="cover-kicker">Paris-CDG · Terminal 2E · airside</p>
+    <h1 class="cover-title">Gate 0</h1>
+    <div class="cover-progress"><span class="cover-bar"></span></div>
+    <p class="cover-status"><span class="cover-step">Loading</span><span class="cover-tag">Graybox</span></p>
+    <button class="cover-enter" type="button" hidden>Enter</button>
+  </div>
+  <p class="cover-foot">→ next stop · ← back · G switches to a free walk (WASD + mouse)</p>
+</section>
+
+<p id="caption" aria-live="polite"></p>
+<p id="mode"></p>
+<p id="hint"></p>
+<p id="debug" hidden></p>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,500 @@
+// Gate 0 world: graybox player. Zero-build (three 0.187.0 + three-mesh-bvh 0.9.18 vendored), WebGL2.
+// Kept from La Perle main.js: renderer setup, DPR clamp, resize-right-before-render (white-flash fix), bloom,
+// boot behind a cover, ?debug. New: guided journey + free first person (F / G toggles).
+//
+// URL options: ?auto (skip Enter)  ?stop=N (start at stop N)  ?free  ?debug  ?nobloom  ?dpr=1.5
+// Keys:  guided  -> / PageDown / Space next stop · <- / PageUp / Backspace previous · 1-8 rooms · Home start
+//        free    WASD walk · Shift faster · click = mouse look (Esc releases) · drag works too
+//        both    F or G switch guided/free · H hides the room caption
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { createMaterials } from './materials.js';
+import { createLighting } from './lighting.js';
+import { attachFids } from './fids.js';
+import { createCollision } from './physics.js';
+import { createPlayer } from './player.js';
+import { createTour } from './tour.js';
+import { createCurtains } from './curtain.js';
+import { createDoors } from './doors.js';
+import { createZones, b2t } from './space.js';
+import { loadBaked } from './baked.js';
+import { mountLightPicker, takePose } from './lightpick.js';
+import { applyLooks } from './looks.js';             // redesign looks: mosaic floors, vitrines (see looks.js)          // Cycles lightmaps (bake agent); ?bake=0 = real-time light only
+
+import { Q, LOOK } from './preset.js';   // ?look=morning|bright|bake fills in the URL dials
+// lighting picker (lightpick.js): ?light=baked|hdri|hybrid|live. hdri and live run without the bake.
+const LIGHT = ['baked', 'hdri', 'hybrid', 'live'].includes(Q.get('light')) ? Q.get('light') : 'live';   // Kai 2026-12-02 picked Pre-bake (light=live)
+if (LIGHT === 'hdri' || LIGHT === 'live') Q.set('bake', '0');
+const $ = (s) => document.querySelector(s);
+const cover = $('#cover'), bar = $('.cover-bar'), stepEl = $('.cover-step'), enterBtn = $('.cover-enter');
+const caption = $('#caption'), modeEl = $('#mode'), hint = $('#hint');
+const setProgress = (p) => { bar.style.transform = `scaleX(${p.toFixed(3)})`; };
+
+// ------------------------------------------------------------------------------------------------ renderer
+const canvas = $('#view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false, preserveDrawingBuffer: Q.has('shot') });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Kai 2026-12-02: "super dark, gloomy, like a dirty camera". AgX greys and flattens everything; Neutral (Khronos PBR
+// Neutral) keeps the materials' own colour and brightness: the bright, warm, evenly lit references. ?tm=agx|aces = old
+renderer.toneMapping = { agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping }[Q.get('tm')] || THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.info.autoReset = false;                         // count all composer passes per frame
+renderer.shadowMap.enabled = false;                        // lighting.js turns on ONE static sun shadow (concourse)
+// DPR 1 by default: the real-time (unbaked) lighting is fragment-bound on the M1; ?dpr=1.5 for sharper stills
+const baseDPR = Number(Q.get('dpr')) || 1;
+// near 0.05 / far 900 left ~1 cm of depth precision at 80 m: the apron ground and its markings z-fought (Kai
+// 2026-12-02: "the ground near the planes strongly flickers", "things in the distance flicker"). 0.15 / 650 is ~4.5x
+// finer; the player radius is 0.28 m so the near plane never clips a wall. ?near= ?far= to test
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, Number(Q.get('near')) || 0.15, Number(Q.get('far')) || 650);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xd9dcde);
+let composer = null, bloom = null, aoPass = null;
+// frame-rate guard: if the walk runs slower than ~45 fps for 3 s with contact shadows on, drop them for the rest of
+// the session (a live presentation must never stutter). ?ao=force keeps them regardless.
+const guard = { t: 0, ema: 16.7, off: false };
+let fxaa = null;
+function applySize() {
+  renderer.setPixelRatio(baseDPR);
+  renderer.setSize(innerWidth, innerHeight, false);
+  composer?.setPixelRatio(baseDPR); composer?.setSize(innerWidth, innerHeight);
+  if (fxaa) fxaa.material.uniforms.resolution.value.set(1 / (innerWidth * baseDPR), 1 / (innerHeight * baseDPR));
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+}
+applySize();
+let sizeDirty = false;
+addEventListener('resize', () => { sizeDirty = true; });
+
+// light: lighting.js (HDRI + sun for the concourse, warm room env + point lights inside), set up in boot()
+
+// ------------------------------------------------------------------------------------------------ materials
+// every glTF material name -> a real PBR material (materials.js: triplanar travertine, plaster, walnut, ...)
+const mats = createMaterials(renderer);
+function rebind(mesh) { return mats.bind(mesh); }
+
+// WORKAROUND (web integrator 2026-11-30, flagged to the concourse owner): mod_concourse now builds the full 30 m
+// tube, so its landside glass skin, joints and arch feet run through the spa (x 0..8.3 m, under 4.6 m). Drop those
+// triangles here (three.js x = Blender x, y = up) until the module stops the tube at the Gate 0 pavilion.
+function clipIntoSpa(geo) {
+  if (!geo.index) return geo;
+  const p = geo.attributes.position.array, idx = geo.index.array, keep = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+    const inside = (k) => p[k] > 0.2 && p[k + 1] < 4.6 && Math.abs(p[k + 2]) < 9.3;   // only the spa footprint (y +-9.3)
+    if (inside(a) || inside(b) || inside(c)) continue;
+    keep.push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  if (keep.length === idx.length) return geo;
+  geo.setIndex(keep); return geo;
+}
+
+// The web-LOD decimation leaves a few zero-length normals. One NaN pixel in the environment capture turns the
+// whole interior reflection black (the spa went black-and-white). Replace them with "up".
+function fixNormals(geo) {
+  const n = geo.attributes.normal; if (!n) return 0;
+  const a = n.array; let bad = 0;
+  for (let i = 0; i < a.length; i += 3) {
+    const l = Math.hypot(a[i], a[i + 1], a[i + 2]);
+    if (!(l > 1e-4)) { a[i] = 0; a[i + 1] = 1; a[i + 2] = 0; bad++; }
+    else if (Math.abs(l - 1) > 1e-3) { a[i] /= l; a[i + 1] /= l; a[i + 2] /= l; }
+  }
+  if (bad) n.needsUpdate = true;
+  return bad;
+}
+
+const SHELL_KINDS = new Set(['wall', 'floor', 'ceiling', 'mass', 'lintel', 'slab', 'skirting', 'lining', 'cove', 'trim',
+  'roof', 'storefront', 'door', 'doorframe', 'vault', 'steel', 'glazing', 'arch', 'neighbour', 'floor_inlay', 'fitting',
+  'vitrine', 'vitrine_glass', 'glass', 'curtain', 'curtain_hw', 'apron', 'far', 'sign', 'emit', 'light', 'mirror']);
+
+// merge static meshes per material: ~460 objects -> a few dozen draw calls
+function mergeStatic(root) {
+  const groups = new Map(), keep = [], doors = [];
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    // WORKAROUND: concourse__glazing__joints exports as huge dark slabs across the hall and the spa (broken mesh,
+    // flagged to the concourse owner). Hidden until fixed.
+    if ((o.name + ' ' + (o.parent?.name || '')).includes('concourse__glazing__joints')) { o.visible = false; return; }
+    // swing doors that open as you approach (g0_open_deg): kept apart, re-pivoted on their hinge (doors.js)
+    const ud = o.userData.g0_hinge ? o.userData : o.parent?.userData;
+    if (ud?.g0_hinge && ud.g0_open_deg != null) { rebind(o); o.userData = { ...ud }; doors.push(o); return; }
+    if (o.userData.kind === 'screen') { keep.push(o); return; }   // FIDS canvases keep their UVs (fids.js)
+    const kind = rebind(o);
+    o.userData.kind = kind;
+    if (kind === 'curtain' || kind === 'mirror') { keep.push(o); return; }
+    const attrs = Object.keys(o.geometry.attributes).sort().join(',');
+    // one merged mesh per material PER ROOM, so the frustum culls the rooms you can't see (4 M-tri build)
+    const room = o.userData.g0_room ?? o.parent?.userData?.g0_room ?? 'x';
+    // the architectural shell is never culled (Kai: walls vanished and the sky showed through); only contents are
+    const gk = o.userData.g0_kind ?? o.parent?.userData?.g0_kind ?? '';
+    const shell = SHELL_KINDS.has(gk) || kind === 'glass' || kind === 'emit';
+    const k = o.material.uuid + '|' + attrs + '|' + room + '|' + (shell ? 'S' : 'C');
+    if (!groups.has(k)) groups.set(k, { mat: o.material, geos: [], kind, room, shell });
+    const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+    for (const a of Object.keys(g.attributes)) if (a !== 'position' && a !== 'normal' && !(kind === 'uvtex' && a === 'uv')) g.deleteAttribute(a);
+    groups.get(k).geos.push(g.index ? g : g);
+  });
+  const out = new THREE.Group(); out.name = 'graybox';
+  for (const { mat, geos, kind, room, shell } of groups.values()) {
+    // keep indices when every part is indexed (glTF always is): toNonIndexed tripled the memory on the 4 M-tri build
+    const allIdx = geos.every((g) => g.index);
+    let merged = mergeGeometries(allIdx ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g)), false);
+    for (const g of geos) g.dispose();
+    if (room === 'concourse') merged = clipIntoSpa(merged);
+    fixNormals(merged);
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.userData.kind = kind; mesh.userData.room = room; mesh.userData.shell = shell;
+    if (kind === 'glass') mesh.renderOrder = 2;
+    out.add(mesh);
+  }
+  for (const o of keep) { o.updateMatrixWorld(true); const c = o.clone(); c.geometry = o.geometry; c.position.set(0, 0, 0);
+    c.userData.room = o.userData.g0_room ?? o.parent?.userData?.g0_room ?? 'x';
+    c.quaternion.identity(); c.scale.set(1, 1, 1); c.geometry.applyMatrix4(o.matrixWorld); out.add(c); }
+  const doorMeshes = doors.map((o) => { const c = new THREE.Mesh(o.geometry.clone().applyMatrix4(o.matrixWorld), o.material);
+    c.userData = o.userData; return c; });
+  // only the silk curtain (reception <-> lounge) sways on the CPU; the treatment/quiet linen sheers are static
+  // (deforming all ten each frame dropped the walk to 4 fps)
+  const silk = out.children.filter((c) => c.userData.kind === 'curtain' && c.material.name === 'M_curtain'
+    && ['reception', 'lounge', 'x'].includes(c.userData.room) && c.geometry.attributes.position.count < 20000);
+  return { group: out, curtains: silk, doorMeshes };
+}
+
+// ------------------------------------------------------------------------------------------------ concourse dressing
+// Optional assets/dress.glb from the concourse dresser (mod_concourse_dress.py): textured sourced props that keep
+// their own glTF materials and UVs. 404 = nothing to add. Names ending _cut are leaf/cut-out cards.
+async function addDress(loader, group, file = 'dress.glb') {
+  let ok = false;
+  try { ok = (await fetch('assets/' + file, { method: 'HEAD', cache: 'no-cache' })).ok; } catch { ok = false; }
+  if (!ok) return 0;
+  let gltf;
+  try { gltf = await loader.loadAsync('assets/' + file); } catch (e) { console.warn('[' + file + '] failed to load', e); return 0; }
+  gltf.scene.updateMatrixWorld(true);
+  const meshes = [];
+  gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  for (const o of meshes) {
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);           // world space; uv kept
+    fixNormals(g);
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      m.envMapIntensity = 0.8;
+      if (/_cut$/.test(m.name || '')) { m.alphaTest = 0.5; m.side = THREE.DoubleSide; m.transparent = false; }
+    }
+    const mesh = new THREE.Mesh(g, o.material);
+    mesh.userData = { kind: 'static', room: o.userData.g0_room ?? o.parent?.userData?.g0_room ?? 'concourse', dress: true };
+    group.add(mesh);
+  }
+  console.info(`[dress] ${meshes.length} meshes from ${file}`);
+  return meshes.length;
+}
+
+// ------------------------------------------------------------------------------------------------ scene pass with depth
+class SceneDepthPass extends Pass {
+  constructor(scene, camera) {
+    super(); this.scene = scene; this.camera = camera; this.needsSwap = true;
+    const samples = Q.has('msaa') ? Number(Q.get('msaa')) : 2;
+    this.rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples,
+      depthTexture: new THREE.DepthTexture(innerWidth, innerHeight, THREE.UnsignedIntType) });
+    this.copy = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: { t: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main(){ gl_FragColor = texture2D(t, vUv); }',
+      depthTest: false, depthWrite: false }));
+  }
+  setSize(w, h) { this.rt.setSize(w, h); }
+  render(renderer, writeBuffer) {
+    renderer.setRenderTarget(this.rt); renderer.clear(); renderer.render(this.scene, this.camera);
+    this.copy.material.uniforms.t.value = this.rt.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer); this.copy.render(renderer);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ room culling
+// Draw only the camera's room, the rooms that touch it (zones.json polygons within 0.5 m), and the open line of sight
+// concourse <-> reception <-> lounge (+ the apron). Everything else is behind walls. ?nocull turns it off.
+function createRoomCulling(group, zonesJson) {
+  const Z = zonesJson.zones, bb = {};
+  for (const z of Z) { const xs = z.polygon.map((p) => p[0]), ys = z.polygon.map((p) => p[1]);
+    bb[z.id] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]; }
+  const touch = (a, b) => a[0] - 0.5 <= b[1] && b[0] - 0.5 <= a[1] && a[2] - 0.5 <= b[3] && b[2] - 0.5 <= a[3];
+  const OPEN = ['concourse', 'apron', 'reception', 'lounge'];
+  const vis = {};
+  for (const z of Z) {
+    const v = new Set([z.id]);
+    for (const o of Z) if (touch(bb[z.id], bb[o.id])) v.add(o.id);
+    if (OPEN.includes(z.id)) OPEN.forEach((r) => v.add(r));
+    if (z.id === 'concourse') { v.delete('changing_n'); v.delete('changing_s'); }   // shut doors, solid walls
+    // closed rooms (solid walls, shut doors) can't see the hall: drop it, shell included (2026-12-02: the changing
+    // room drew the whole Hall K vault/roof/aircraft, ~1.4 M tris, 21 ms on the M1)
+    if (!OPEN.includes(z.id)) { v.delete('concourse'); v.delete('apron'); }
+    vis[z.id] = v;
+  }
+  const known = new Set(Z.map((z) => z.id).concat(['apron']));
+  let last = null;
+  return (zoneId) => {
+    if (!zoneId || zoneId === last || Q.has('nocull')) return;
+    last = zoneId;
+    const v = vis[zoneId]; if (!v) return;
+    const hallHidden = !v.has('concourse');
+    for (const m of group.children) { const r = m.userData.room;
+      m.visible = (hallHidden && (r === 'concourse' || r === 'apron')) ? false : (m.userData.shell || !known.has(r) || v.has(r)); }
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ input
+const keys = new Set();
+const look = { dx: 0, dy: 0 };
+let active = false, mode = Q.has('guided') ? 'guided' : 'free', captionOn = true;   // Kai 2026-12-02: free walk is the default
+const MOVE = { KeyW: 'f', KeyS: 'b', KeyA: 'l', KeyD: 'r' };
+
+canvas.addEventListener('click', () => { if (active && mode === 'free' && !document.pointerLockElement) canvas.requestPointerLock?.(); });
+addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement === canvas) { look.dx += e.movementX; look.dy += e.movementY; }
+  else if (drag) { look.dx += e.clientX - drag.x; look.dy += e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; }
+});
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => { if (mode === 'free' && !document.pointerLockElement) drag = { x: e.clientX, y: e.clientY }; });
+addEventListener('pointerup', () => { drag = null; });
+addEventListener('blur', () => keys.clear());
+
+let world = null;
+addEventListener('keydown', (e) => {
+  if (!active || !world) return;
+  const c = e.code;
+  if (MOVE[c]) {
+    keys.add(MOVE[c]);
+    if (mode === 'guided') setMode('free');
+    return;
+  }
+  if (e.key === 'Shift') keys.add('run');
+  if (c === 'KeyF' || c === 'KeyG' || c === 'Tab') { setMode(mode === 'free' ? 'guided' : 'free'); e.preventDefault(); return; }
+  if (c === 'KeyH') { captionOn = !captionOn; caption.classList.toggle('off', !captionOn); return; }
+  const next = c === 'ArrowRight' || c === 'PageDown' || c === 'Space';
+  const prev = c === 'ArrowLeft' || c === 'PageUp' || c === 'Backspace';
+  const num = /^Digit[1-8]$/.test(c) ? Number(c.slice(5)) : 0;
+  if (next || prev || num || c === 'Home') {
+    e.preventDefault();
+    if (mode === 'free') { setMode('guided'); if (!num && c !== 'Home') return; }
+    if (next) world.tour.next();
+    else if (prev) world.tour.prev();
+    else if (c === 'Home') world.tour.goTo(0);
+    else { const i = world.tour.stops.findIndex((s) => s.key === num); if (i >= 0) world.tour.goTo(i); }
+  }
+});
+addEventListener('keyup', (e) => { if (MOVE[e.code]) keys.delete(MOVE[e.code]); if (e.key === 'Shift') keys.delete('run'); });
+
+function setMode(m) {
+  if (m === mode) return;
+  mode = m;
+  if (mode === 'free') { world.player.fromCamera(); }
+  else { if (document.pointerLockElement) document.exitPointerLock(); world.tour.enterFrom(camera.position); keys.clear(); }
+  modeEl.textContent = mode === 'free' ? 'Free walk' : 'Guided';
+  hint.textContent = mode === 'free'
+    ? 'WASD to walk · click to look around · G for the guided walk'
+    : '→ next · ← back · 1–8 rooms · G to walk freely';
+  flashHint();
+}
+let hintT = 0;
+function flashHint() { hint.classList.add('on'); hintT = 5; }
+
+// ------------------------------------------------------------------------------------------------ boot
+async function boot() {
+  const loader = new GLTFLoader();
+  const draco = new DRACOLoader().setDecoderPath('vendor/three-0.187.0/examples/jsm/libs/draco/gltf/');
+  loader.setDRACOLoader(draco);                    // graybox.glb is Draco-compressed since the perf pass
+  const load = (url, w0, w1) => new Promise((res, rej) => loader.load(url, res,
+    (e) => e.total && setProgress(w0 + (w1 - w0) * e.loaded / e.total), rej));
+  stepEl.textContent = 'Loading the space';
+  const [gb, col, tourJson, zonesJson] = await Promise.all([
+    load('assets/graybox.glb', 0, 0.7), load('assets/collision.glb', 0.7, 0.9),
+    fetch('assets/tour.json', { cache: 'no-cache' }).then((r) => r.json()),
+    fetch('assets/zones.json', { cache: 'no-cache' }).then((r) => r.json()),
+  ]);
+  stepEl.textContent = 'Building collision';
+  await new Promise((r) => setTimeout(r, 0));
+  const fids = attachFids(gb.scene, { renderer });
+  stepEl.textContent = 'Loading the light';
+  const baked = await loadBaked({ loader, gbScene: gb.scene, mats, Q });   // removes the baked objects' graybox twins
+  const { group, curtains, doorMeshes } = mergeStatic(gb.scene);
+  if (baked) for (const m of baked.meshes) group.add(m);
+  const matReport = mats.report();
+  scene.add(group);
+  for (const f of ['dress.glb', 'merch.glb']) await addDress(loader, group, f);   // concourse dresser, merchandiser
+  await applyLooks({ THREE, scene, group, renderer, Q, mats, baked });
+  const doors = createDoors(doorMeshes);
+  scene.add(doors.group);
+  const collision = createCollision(col.scene);
+  const tour = createTour({ camera, tourJson });
+  const player = createPlayer({ camera, collision });
+  const zones = createZones(zonesJson);
+  const curtain = createCurtains(curtains);
+
+  stepEl.textContent = 'Lighting';
+  const lightMode = baked ? LIGHT : (LIGHT === 'hdri' || LIGHT === 'hybrid' ? 'hdri' : 'live');
+  const lighting = await createLighting({ renderer, scene, Q, baked: !!baked, mode: lightMode });
+  await lighting.finish(group);
+  doors.group.traverse((o) => { if (o.isMesh) { o.receiveShadow = false; o.castShadow = false; } });
+
+  if (!Q.has('nobloom')) {
+    const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: Q.has('msaa') ? Number(Q.get('msaa')) : 2 });   // MSAA x2 back (2026-12-02 late): with 2 window spots every stop is <= 15.2 ms with it, and only MSAA steadies the hall's arch edges (FXAA can't). ?msaa=0 = FXAA instead   // perf 2026-12-02: MSAA x2 cost ~5 ms on the M1; FXAA after the output instead (?msaa=2 = old)
+    composer = new EffectComposer(renderer, rt);
+    // baked light already holds the contact shadows: GTAO only on request (?ao) when the bake is on
+    const useAO = Q.has('ao');   // 2026-12-02: GTAO halved the fps (30 vs 60 everywhere); opt-in now
+    // With AO, the scene is rendered ONCE into a target that keeps its depth, and GTAO reads that depth (normals
+    // rebuilt from depth). GTAO's own G-buffer pass re-rendered all 3 M triangles and halved the frame rate.
+    const scenePass = useAO ? new SceneDepthPass(scene, camera) : new RenderPass(scene, camera);
+    composer.addPass(scenePass);
+    if (useAO) {                 // contact shadows (GTAO), half res; ON (Kai: "flat"). ?noao drops it
+      const aoDiv = Number(Q.get('aores')) || 2, aoS = Number(Q.get('aos')) || 6;
+      const ao = new GTAOPass(scene, camera, Math.round(innerWidth / aoDiv), Math.round(innerHeight / aoDiv),
+        { depthTexture: scenePass.rt.depthTexture });
+      ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.0, scale: 1.0, samples: aoS });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: Math.min(aoS, 8) });
+      ao.blendIntensity = 0.85;
+      composer.addPass(ao);
+      aoPass = ao;
+    }
+    // clamp: tiny point-light highlights on mirror-smooth metal overflow half float (Inf), and the bloom blur then
+    // spreads Inf/NaN over the whole frame (black screen). Clamp + kill NaN before the bloom.
+    composer.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv);'
+        + ' if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0); gl_FragColor = vec4(min(c.rgb, vec3(48.0)), 1.0); }' }));
+    bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.22, 0.45, 1.4);
+    // perf 2026-12-02: the bloom's mip chain at a quarter of the screen (was half): a soft cove glow looks the same,
+    // and it buys back the ms the M1 needs to hold 60 fps in reception/changing/lounge. ?bloomres=1 = the old size
+    { const k = Number(Q.get('bloomres')) || 0.5, bs = bloom.setSize.bind(bloom);
+      bloom.setSize = (w, h) => bs(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
+    if (Q.has('bloom')) composer.addPass(bloom); else bloom = null;   // bloom = Kai's 'dirty camera' haze round every lamp: off (?bloom = on)
+    composer.addPass(new OutputPass());
+    if (Q.get('msaa') === '0' && !Q.has('nofxaa')) {
+      fxaa = new ShaderPass(FXAAShader);
+      composer.addPass(fxaa);
+    }
+    applySize();
+  }
+  // apron paint sits 1-5 mm over the concrete (and paint over paint): pull it toward the camera in depth so it never
+  // z-fights the ground at 50-150 m (Kai 2026-12-02: the ground by the planes flickered). Yellow (stand lines) above red.
+  scene.traverse((o) => {
+    const m = o.isMesh && o.material; if (!m || Array.isArray(m)) return;
+    const n = m.name || '';
+    if (/^M_ap_paint|marking/i.test(n)) {
+      if (!m.userData.g0off) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = /yellow/.test(n) ? -8 : -4; m.userData.g0off = true; }
+    }
+  });
+  const cull = createRoomCulling(group, zonesJson);
+  world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked };
+  const start = Number(Q.get('stop')) || 0;
+  tour.goTo(start, { instant: true });
+  if (mode === 'free') player.fromCamera();
+
+  // preload: compile, then render once from every stop behind the cover (no hitch mid-presentation)
+  renderer.compile(scene, camera);
+  for (let i = 0; i < tour.stops.length; i++) { tour.goTo(i, { instant: true }); render(); }
+  tour.goTo(start, { instant: true });
+  if (mode === 'free') player.fromCamera();
+  // the shop-window spots switch off inside the spa (vitrine_look.js): compile that light state too
+  { const sp = []; scene.traverse((o) => { if (o.isSpotLight && o.visible) sp.push(o); });
+    if (sp.length) { sp.forEach((l) => { l.visible = false; }); renderer.compile(scene, camera); sp.forEach((l) => { l.visible = true; }); } }
+
+  window.G0 = { THREE, renderer, scene, camera, world, render, setMode, get mode() { return mode; },
+    goto: (i) => { tour.goTo(i, { instant: true }); if (mode === 'free') player.fromCamera(); doors.settle(camera); cull(zones.at(camera.position)?.id); render(); },
+    doorState: () => Object.fromEntries(doors.doors.map((d) => [d.id, +d.cur.toFixed(1)])),
+    materials: () => matReport,
+    info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries,
+      room: zones.at(camera.position)?.label, stop: tour.index, mode, collisionTris: collision.tris, ao: !!aoPass?.enabled,
+      baked: baked ? baked.info : null }) };
+  // back from a lighting-mode reload: same stop / same spot, straight in
+  const pose = takePose();
+  if (pose) {
+    if (pose.mode === 'free') { mode = 'free'; camera.position.fromArray(pose.p); camera.quaternion.fromArray(pose.q); player.fromCamera(); }
+    else if (Number.isInteger(pose.stop)) tour.goTo(pose.stop, { instant: true });
+  }
+  mountLightPicker({ lighting, baked, mode: LIGHT === 'baked' && !baked ? 'live' : LIGHT, Q, camera,
+    getState: () => ({ mode, stop: tour.index }) });
+  setProgress(1);
+  stepEl.textContent = 'Ready';
+  if (Q.has('auto') || pose) enter(); else enterBtn.hidden = false;
+  requestAnimationFrame(loop);
+}
+
+function enter() {
+  active = true;
+  cover.classList.add('gone');
+  modeEl.textContent = mode === 'free' ? 'Free walk' : 'Guided';
+  hint.textContent = mode === 'free' ? 'WASD to walk · click to look around · G for the guided walk'
+    : '→ next · ← back · 1–8 rooms · G to walk freely';
+  flashHint();
+}
+enterBtn.addEventListener('click', enter);
+
+function render() {
+  if (sizeDirty) { sizeDirty = false; applySize(); }
+  renderer.info.reset();
+  if (composer) composer.render(); else renderer.render(scene, camera);
+}
+
+// ------------------------------------------------------------------------------------------------ loop
+let last = performance.now(), t = 0, roomId = null, capT = 0;
+const fpsEl = Q.has('debug') ? $('#debug') : null;
+if (fpsEl) fpsEl.hidden = false;
+let fpsAcc = 0, fpsN = 0;
+function loop(now) {
+  const rawMs = now - last;
+  const dt = Math.min(0.05, rawMs / 1000); last = now; t += dt;
+  if (aoPass && aoPass.enabled && active && Q.get('ao') !== 'force' && document.visibilityState === 'visible') {
+    guard.ema += (Math.min(rawMs, 100) - guard.ema) * 0.05;
+    guard.t = guard.ema > 22 ? guard.t + dt : 0;
+    if (guard.t > 3) { aoPass.enabled = false; console.info('[perf] contact shadows off: frame time', guard.ema.toFixed(1), 'ms'); }
+  }
+  if (world && active) {
+    if (mode === 'free') {
+      const LOOK = 0.0022;
+      world.player.look(-look.dx * LOOK, -look.dy * LOOK);
+      let x = 0, y = 0;
+      if (keys.has('f')) y += 1; if (keys.has('b')) y -= 1; if (keys.has('r')) x += 1; if (keys.has('l')) x -= 1;
+      const l = Math.hypot(x, y) || 1;
+      world.player.update(dt, { x: x / l, y: y / l }, keys.has('run'));
+    } else world.tour.update(dt);
+  }
+  look.dx = 0; look.dy = 0;
+  if (world) {
+    world.curtain.update(t, dt, camera);
+    world.doors.update(dt, camera);
+    if (!Q.has('nofids')) world.fids.update(now);
+    world.lighting.update(camera.position, dt);
+    // bloom only true emissives: the spa keeps its soft cove glow (1.4); the hall's sky/glass/stone never bloom (2.4)
+    if (bloom) bloom.threshold = 2.4 - 1.0 * world.lighting.inside();
+    // caption: while the guided tour HOLDS at a stop it always names the stop ("The silk curtain", or the sauna
+    // and hammam framed through their doors from the quiet room); gliding or in free walk it names the room
+    // the camera is in
+    let z = world.zones.at(camera.position);
+    world.cull(z?.id);
+    if (mode === 'guided' && !world.tour.moving) {
+      const st = world.tour.stops[world.tour.index];
+      if (st) z = { id: 'stop:' + st.id, label: st.label };
+    }
+    if (z && z.id !== roomId) {
+      roomId = z.id;
+      caption.classList.remove('on');
+      const label = z.label;
+      setTimeout(() => { if (roomId === z.id) { caption.textContent = label; caption.classList.add('on'); } }, 350);
+    }
+    if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
+    render();
+    if (fpsEl) {
+      fpsAcc += dt; fpsN++;
+      if (fpsAcc > 0.5) { const i = window.G0.info(); fpsEl.textContent = `${Math.round(fpsN / fpsAcc)} fps · ${i.calls} calls · ${(i.tris / 1000).toFixed(0)}k tris · stop ${i.stop + 1} · ${i.room || ''}`; fpsAcc = 0; fpsN = 0; }
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+boot().catch((e) => { console.error(e); stepEl.textContent = 'Could not load the space. Is serve.py running?'; });

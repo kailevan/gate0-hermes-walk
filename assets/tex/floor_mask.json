@@ -1,0 +1,39 @@
+{
+ "generator": "assets/tools/make_floor_mask.py",
+ "px_m": 0.008,
+ "width": 2746,
+ "height": 2333,
+ "bounds_blender": {
+  "x0": 0.0,
+  "y0": -9.336,
+  "x1": 21.968,
+  "y1": 9.328000000000001
+ },
+ "rows": "row 0 = y1 (north); column 0 = x0. Blender plan (x, y) = three.js (x, -z)",
+ "encoding": {
+  "a0": "no mosaic",
+  "a128": "mosaic field, rgb = field colour (sRGB)",
+  "a255": "mosaic band, rgb = band colour (sRGB)"
+ },
+ "tessera_m": 0.0145,
+ "palette": {
+  "cream": "#E9DECA",
+  "brown": "#6B4128",
+  "ochre": "#C58F45",
+  "umber": "#4C2F1F",
+  "tan": "#B4693A"
+ },
+ "rooms": [
+  "reception",
+  "lounge",
+  "changing_n",
+  "changing_s",
+  "treatment14_n",
+  "treatment14_s",
+  "treatment10_n",
+  "treatment10_s",
+  "treatment20_n",
+  "treatment20_s",
+  "tea_bar"
+ ]
+}

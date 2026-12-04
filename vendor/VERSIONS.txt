@@ -1,0 +1,5 @@
+three 0.187.0  (npm tarball https://registry.npmjs.org/three/-/three-0.187.0.tgz, MIT)
+three-mesh-bvh 0.9.18  (npm tarball https://registry.npmjs.org/three-mesh-bvh/-/three-mesh-bvh-0.9.18.tgz, MIT)
+Downloaded 2026-11-04. Only the files listed here were copied; nothing else from the tarballs.
+three 0.187.0 examples/jsm/postprocessing/{EffectComposer,RenderPass,ShaderPass,MaskPass,Pass,UnrealBloomPass,OutputPass}.js + shaders/{CopyShader,LuminosityHighPassShader,OutputShader}.js: from https://cdn.jsdelivr.net/npm/three@0.187.0/ (same MIT release), added 2026-11-05 for the desktop bloom.
+- 2026-11-30 web integrator: added three@0.187.0 examples/jsm postprocessing/GTAOPass.js, shaders/GTAOShader.js, shaders/PoissonDenoiseShader.js, math/SimplexNoise.js, lights/RectAreaLightUniformsLib.js, lights/RectAreaLightTexturesLib.js (from cdn.jsdelivr.net/npm/three@0.187.0, same version)
