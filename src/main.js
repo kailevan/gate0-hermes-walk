@@ -693,7 +693,7 @@ function loop(now) {
     // back-wing lift (Kai 2026-12-04 "improve lighting in the back"): the live look has no room lamps (perf), so the
     // small back rooms read dim under the lounge-captured fill. Ease the exposure up there instead (free on the M1).
     { const zid = world.zones.at(camera.position)?.id || '';
-      const want = /^(sauna|hammam|quiet|shower)/.test(zid) ? 1.22 : zid === 'tea_bar' ? 1.12 : 1;
+      const want = /^hammam/.test(zid) ? 1.4 : /^(sauna|quiet|shower)/.test(zid) ? 1.22 : zid === 'tea_bar' ? 1.12 : 1;
       backLift += (want - backLift) * Math.min(1, dt * 2.5);
       renderer.toneMappingExposure *= backLift; }
     // bloom only true emissives: the spa keeps its soft cove glow (1.4); the hall's sky/glass/stone never bloom (2.4)

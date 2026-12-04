@@ -47,7 +47,10 @@ const T = {
   hammam: { set: 'trav9', s: 1.2, tint: '#D2C3AA', r: 0.18, d: 0.8, n: 0.35 },
   lime: { set: 'white_plaster_02', nset: 'plastered_wall_04', s: 1.0, ns: 3.2, tint: '#F0E0C9', r: 0.85, d: 0.35, n: 0.6 },
   limeCeil: { set: 'pplaster17', s: 2.0, tint: '#F0E3CF', r: 0.9, d: 0.35, n: 0.45 },            // fine painted plaster
-  tadSand: { set: 'beige_wall_001', s: 3.0, tint: '#CDB596', r: 0.4, d: 0.6, n: 0.3, phys: { clearcoat: 0.3, clearcoatRoughness: 0.25 } },
+  // Kai 2026-12-04 "hammam wall texture messed up?": it read as one flat saturated brown (3 m tiles of a smooth wall scan).
+  // Real tadelakt: pale warm sand, visible trowel marks and mottling, a soft polished sheen -> the Codex clay-plaster scan
+  // at 1.4 m, lighter tint, stronger detail + normals, glossier coat.
+  tadSand: { set: 'cx_clay', s: 1.4, tint: '#DCC6A5', r: 0.32, d: 0.95, n: 0.6, rv: 0.35, phys: { clearcoat: 0.5, clearcoatRoughness: 0.18, glow: ['#6b5a44', 0.55] } },   // glow = the bounce a lit plaster room has (no lamp in the live look)
   tadUmber: { set: 'cx_clay', s: 1.6, tint: '#7A5539', r: 0.45, d: 0.6, n: 0.35, phys: { clearcoat: 0.25, clearcoatRoughness: 0.3 } },
   // warmer (redesign 2026-12-02): the r2 book-matched walnut replaces the reddish veneer scan once it is there
   walnut: { set: 'walnut_veneer', s: 1.8, tint: '#7A4F31', r: 0.42, d: 1.0, n: 0.5, r2: { name: 'walnut_panel', s: 1.8, d: 1.0, n: 0.45 } },
@@ -339,7 +342,7 @@ export function createMaterials(renderer) {
     let mat;
     if (p.phys) {
       mat = new THREE.MeshPhysicalMaterial(params);
-      for (const [k, v] of Object.entries(p.phys)) { if (k === 'sheenColor') mat.sheenColor = new THREE.Color(v); else mat[k] = v; }
+      for (const [k, v] of Object.entries(p.phys)) { if (k === 'sheenColor') mat.sheenColor = new THREE.Color(v); else if (k === 'glow') { mat.emissive = new THREE.Color(v[0]); mat.emissiveIntensity = v[1]; } else mat[k] = v; }
     } else mat = new THREE.MeshStandardMaterial(params);
     const ns = p.nset || p.set;
     const m = p.set ? MEAN[p.set].map(s2l) : [1, 1, 1];
