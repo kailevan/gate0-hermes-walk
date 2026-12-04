@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { b2t, yawPitch, quatFrom } from './space.js';
 
 const SPEED = 0.9, TMIN = 3, TMAX = 12;
-const WALK_V = 1.15, TA = 0.7, TD = 0.95, STEP = 0.7;   // walking pace m/s, ramp up/down s, step length m
+const WALK_V = 1.27, TA = 0.65, TD = 0.9, STEP = 0.72;   // Kai round 4: +10 % pace   // walking pace m/s, ramp up/down s, step length m
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function createTour({ camera, tourJson }) {

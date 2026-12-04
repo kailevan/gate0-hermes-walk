@@ -290,6 +290,7 @@ addEventListener('keydown', (e) => {
   if (next || prev || num || c === 'Home') {
     e.preventDefault();
     if (mode === 'free') { setMode('guided'); if (!num && c !== 'Home') return; }
+    if (cine && cine.kind === 'sit' && cine.phase === 'seat' && next) { cine.phase = 'out'; cine.pt = 0; return; }   // stand up and go on
     if (cine) return;                                    // the massage scene plays to its end
     if (next && !world.tour.moving && world.tour.stops[world.tour.index]?.id === 'treatment' && !massageDone) { startMassage(); return; }
     if (next) world.tour.next();
@@ -510,13 +511,13 @@ function updateJourney() {
 // Alexandra's calm, 0..1 (Kai 2026-12-04): stressed at the gate, refreshed back at the gate. Guided: per stop (the big
 // jump happens during the massage); free walk: by the room you're in, never going back down.
 const CALM_STOP = { gate: .08, departures: .1, storefront: .14, reception: .24, changing: .38, lounge: .5, treatment: .58, quiet: .9, hammam: .92,
-  sauna: .93, tea: .96, checkout: .97, out: 1 };
+  sauna: .93, tea: .93, teatime: .96, checkout: .97, out: 1 };
 const CALM_ROOM = [[/^concourse/, .14], [/^reception/, .24], [/^changing/, .38], [/^lounge/, .5], [/^treatment/, .6], [/^(quiet|hammam|sauna|shower)/, .9], [/^tea/, .96]];
 const CALM_WORDS = [[.2, 'Stressed'], [.36, 'Tense'], [.55, 'Settling'], [.75, 'Calm'], [.94, 'Relaxed'], [2, 'Refreshed']];
 let calmEl = null, calmShown = 0, calmTarget = 0.08, calmFree = 0.08, calmWord = '';
 function updateCalm(dt, zid) {
   if (!calmEl) calmEl = $('#calm');
-  if (mode === 'guided' && !cine) {
+  if (mode === 'guided' && (!cine || cine.kind === 'sit')) {
     const st = world.tour.stops[world.tour.index];
     if (st && CALM_STOP[st.id] != null) calmTarget = st.id === 'treatment' && massageDone ? .88 : CALM_STOP[st.id];
   } else if (mode === 'free') {
@@ -615,7 +616,7 @@ function startMassage() {
   // tour carries straight on to the next stop (one click for the whole treatment)
   const leave = world.tour.leaveQ(world.tour.index);
   out.push({ d: 1.6, p0: out[out.length - 1].p1, p1: p0.clone(), via: null, q0: out[out.length - 1].q1, q1: leave.clone(), qm: null, bob: true });
-  cine = { t: 0, inn, out, tIn: trackLen(inn), tOut: trackLen(out), phase: 'in', pt: 0 };
+  cine = { kind: 'massage', t: 0, inn, out, tIn: trackLen(inn), tOut: trackLen(out), phase: 'in', pt: 0 };
   caption.classList.remove('on');
   setTimeout(() => { if (cine) { setCaption({ label: 'The Terminal Reset', say: 'She sits on the edge of the table, then lies back. Thirty minutes, timed to her boarding.' }); caption.classList.add('on'); } }, 400);
 }
@@ -648,6 +649,40 @@ function runCine(dt) {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ tea in the lounge
+// Kai round 4 (slide 15: "a cup of tea and a few quiet minutes in the lounge"): arriving at the "teatime" stop she
+// sits down in lounge_chair_2 (tub chair, seat ~0.42 m) by herself and stays seated; the next click stands her up and
+// walks on to checkout. Same keyframe engine and handheld feel as the massage.
+const SIT_IN = [
+  { d: 0.9, p: [12.16, 1.98, 1.56], look: [12.0, -1.5, 1.25] },                         // a half step back to the chair
+  { d: 1.5, p: [12.11, 2.66, 1.16], look: [11.7, -2.0, 0.95], via: [12.13, 2.3, 1.32] },  // sit down
+  { d: 0.7, p: [12.11, 2.7, 1.15], look: [11.3, -2.2, 0.98] },                          // settle back
+];
+function startSit() {
+  const p0 = camera.position.clone(), q0 = camera.quaternion.clone();
+  const inn = buildTrack(SIT_IN, p0, q0), last = inn[inn.length - 1];
+  const leave = world.tour.leaveQ(world.tour.index);
+  const out = [
+    { d: 1.4, p0: last.p1, p1: P3([12.16, 2.0, 1.56]), via: P3([12.13, 2.35, 1.3]), q0: last.q1, q1: qLook(P3([12.16, 2.0, 1.56]), P3([10.0, 1.4, 1.4])), qm: null, bob: false },
+  ];
+  out.push({ d: 0.9, p0: out[0].p1, p1: p0.clone(), via: null, q0: out[0].q1, q1: leave.clone(), qm: null, bob: true });
+  cine = { kind: 'sit', t: 0, inn, out, tIn: trackLen(inn), tOut: trackLen(out), phase: 'in', pt: 0 };
+}
+function runSit(dt) {
+  const c = cine; c.t += dt; c.pt += dt;
+  if (c.phase === 'in') {
+    world.tour.handheld(dt, _p, _q, sampleTrack(c.inn, c.pt, _p, _q));
+    if (c.pt >= c.tIn) { c.phase = 'seat'; c.pt = 0; }
+  } else if (c.phase === 'seat') {
+    const last = c.inn[c.inn.length - 1];
+    world.tour.handheld(dt * 0.6, last.p1, last.q1, false);
+  } else {
+    world.tour.handheld(dt, _p, _q, sampleTrack(c.out, c.pt, _p, _q));
+    if (c.pt >= c.tOut) { cine = null; roomId = null; world.tour.syncFrom(c.out[c.out.length - 1].q1); world.tour.next(); }
+  }
+}
+let sitArmed = true;
+
 function render() {
   if (sizeDirty) { sizeDirty = false; applySize(); }
   renderer.info.reset();
@@ -678,7 +713,13 @@ function loop(now) {
       if (keys.has('f')) y += 1; if (keys.has('b')) y -= 1; if (keys.has('r')) x += 1; if (keys.has('l')) x -= 1;
       const l = Math.hypot(x, y) || 1;
       world.player.update(dt, { x: x / l, y: y / l }, keys.has('run'));
-    } else if (cine) runCine(dt); else world.tour.update(dt);
+    } else if (cine) { if (cine.kind === 'sit') runSit(dt); else runCine(dt); }
+    else {
+      world.tour.update(dt);
+      const st = world.tour.stops[world.tour.index];
+      if (st?.sit && !world.tour.moving && sitArmed) { sitArmed = false; startSit(); }
+      if (!st?.sit) sitArmed = true;
+    }
   }
   look.dx = 0; look.dy = 0;
   if (world) {
