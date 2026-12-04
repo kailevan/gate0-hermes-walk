@@ -138,11 +138,11 @@ const ROOM_LIGHTS = [
   [2.9, -5.6, 2.8, 8, 7],         // changing s
   [10.6, 6.4, 2.8, 8, 9],         // treatment n
   [10.6, -6.4, 2.8, 8, 9],        // treatment s
-  [19.9, 6.0, 2.8, 6, 7],         // quiet n
-  [19.9, -6.0, 2.8, 6, 7],        // quiet s
+  [20.9, 6.0, 2.8, 6, 7],         // quiet n (wing +1.5 m, 2026-12-04)
+  [20.9, -6.0, 2.8, 6, 7],        // quiet s
   [19.3, 0.0, 2.8, 6, 6],         // tea bar
-  [17.0, 6.0, 2.1, 3, 5],         // sauna/hammam n
-  [17.0, -6.0, 2.1, 3, 5],        // sauna/hammam s
+  [17.3, 6.0, 2.1, 3, 5],         // sauna/hammam n
+  [17.3, -6.0, 2.1, 3, 5],        // sauna/hammam s
 ];
 
 export async function createLighting({ renderer, scene, Q, baked = false, mode = baked ? 'baked' : 'live' }) {

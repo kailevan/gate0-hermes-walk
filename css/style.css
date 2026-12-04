@@ -1,4 +1,4 @@
-/* Gate 0: quiet, warm, no brand mark yet (AGENTS 2.9). */
+/* L’Escale Hermès (was Gate 0): quiet, warm. Cover = logo + loading bar only (Kai 2026-12-04). */
 :root {
   --paper: #efe9e1;
   --ink: #2b2724;
@@ -17,20 +17,20 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   background: var(--paper); transition: opacity .9s cubic-bezier(.4, 0, .2, 1), visibility 0s linear .9s;
 }
 #cover.gone { opacity: 0; visibility: hidden; pointer-events: none; }
-.cover-inner { width: min(78vw, 340px); }
-.cover-kicker { margin: 0 0 14px; font: 500 10.5px/1.2 var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--ink-soft); }
-.cover-title { margin: 0 0 28px; font: 400 56px/0.95 var(--serif); letter-spacing: -.01em; }
-.cover-progress { height: 1px; background: rgba(43, 39, 36, .14); overflow: hidden; }
-.cover-bar { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform .25s linear; }
-.cover-status { display: flex; justify-content: space-between; margin: 10px 0 26px; font: 400 11px/1 var(--sans); color: var(--ink-soft); letter-spacing: .04em; }
-.cover-tag { text-transform: uppercase; letter-spacing: .14em; }
+.cover-inner { width: min(72vw, 420px); display: flex; flex-direction: column; align-items: center; }
+.cover-logo { display: block; width: 100%; height: auto; margin: 0 0 40px; }
+.cover-title { margin: 0 0 40px; font: 400 44px/1 var(--serif); letter-spacing: .02em; text-align: center; }
+.cover-progress { width: min(52vw, 220px); height: 1px; background: rgba(43, 39, 36, .14); overflow: hidden; transition: opacity .5s ease; }
+.cover-bar { display: block; height: 100%; background: var(--ink); transform-origin: left; transform: scaleX(0); transition: transform .25s linear; }
+#cover.ready .cover-progress { opacity: 0; }
 .cover-enter {
-  font: 500 11px/1 var(--sans); letter-spacing: .18em; text-transform: uppercase; color: var(--ink);
-  background: none; border: 1px solid rgba(43, 39, 36, .35); padding: 13px 26px; cursor: pointer;
+  margin-top: -14px; font: 500 10.5px/1 var(--sans); letter-spacing: .28em; text-transform: uppercase; color: var(--ink);
+  background: none; border: 0; padding: 12px 18px; cursor: pointer; opacity: 0; transition: opacity .8s ease .2s;
 }
 .cover-enter[hidden] { display: inline-block; visibility: hidden; }
-.cover-enter:hover { border-color: var(--ink); }
-.cover-foot { position: absolute; bottom: 28px; left: 16px; right: 16px; text-align: center; margin: 0; font: 400 11px/1.4 var(--sans); color: var(--ink-soft); }
+#cover.ready .cover-enter { opacity: .75; }
+.cover-enter:hover { opacity: 1 !important; }
+#cover.ready { cursor: pointer; }
 
 #caption {
   position: fixed; left: 32px; bottom: 28px; margin: 0; z-index: 5; pointer-events: none;
@@ -39,19 +39,40 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   transition: opacity .9s ease, transform .9s ease;
 }
 #caption.on { opacity: 1; transform: none; }
+#caption span { display: block; }
+#caption.card { max-width: min(420px, calc(100vw - 64px)); padding: 16px 20px 17px; background: rgba(28, 25, 22, .38);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-radius: 2px; text-shadow: none; }
+.cap-time { font: 500 10px/1 var(--sans); letter-spacing: .22em; color: #f0a46e; margin-bottom: 9px; }
+#caption.card .cap-label { font: 400 19px/1.15 var(--serif); }
+.cap-say { margin-top: 7px; font: 400 13px/1.45 var(--sans); color: rgba(255, 252, 247, .82); letter-spacing: .005em; }
+#journey { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); z-index: 5; margin: 0; padding: 0; list-style: none;
+  display: flex; gap: 0; width: min(640px, calc(100vw - 64px)); justify-content: space-between; pointer-events: none;
+  opacity: 0; transition: opacity .8s ease; --p: 0; }
+#journey.on { opacity: 1; }
+#journey::before, #journey::after { content: ""; position: absolute; left: 4px; right: 4px; top: 4px; height: 1px; background: rgba(255, 252, 247, .35); }
+#journey::after { background: #f0a46e; right: auto; width: calc((100% - 8px) * var(--p)); transition: width 1.2s cubic-bezier(.4, 0, .2, 1); }
+#journey li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 1px; white-space: nowrap; }
+#journey li:first-child { align-items: flex-start; } #journey li:last-child { align-items: flex-end; }
+#journey li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(255, 252, 247, .7); background: rgba(28, 25, 22, .3);
+  position: relative; z-index: 1; transition: background .6s ease, border-color .6s ease; }
+#journey li.done::before, #journey li.now::before { background: #f0a46e; border-color: #f0a46e; }
+#journey li.now::before { box-shadow: 0 0 0 4px rgba(240, 164, 110, .25); }
+.j-time { font: 500 9px/1 var(--sans); letter-spacing: .18em; color: rgba(255, 252, 247, .7); }
+.j-name { font: 400 11px/1 var(--sans); letter-spacing: .04em; color: rgba(255, 252, 247, .85); text-shadow: 0 1px 8px rgba(0, 0, 0, .35); }
+#journey li.now .j-name, #journey li.now .j-time { color: #fff; }
 #caption.off { visibility: hidden; }
 #mode {
   position: fixed; right: 32px; bottom: 30px; margin: 0; z-index: 5; pointer-events: none;
   font: 500 9.5px/1 var(--sans); letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 252, 247, .55);
 }
 #hint {
-  position: fixed; left: 50%; top: 26px; transform: translateX(-50%); margin: 0; z-index: 5; pointer-events: none;
+  position: fixed; left: 50%; top: 78px; transform: translateX(-50%); margin: 0; z-index: 5; pointer-events: none;
   font: 400 11px/1 var(--sans); letter-spacing: .05em; color: rgba(255, 252, 247, .8);
   background: rgba(30, 27, 24, .28); padding: 8px 14px; border-radius: 2px; opacity: 0; transition: opacity .8s ease;
 }
 #hint.on { opacity: 1; }
 #debug { position: fixed; left: 12px; top: 10px; margin: 0; z-index: 6; font: 11px/1.3 ui-monospace, Menlo, monospace; color: #fff; background: rgba(0,0,0,.4); padding: 4px 6px; }
-@media (max-width: 600px) { #caption { left: 16px; bottom: 20px; } #mode { right: 16px; bottom: 22px; } }
+@media (max-width: 600px) { #journey .j-name { display: none; } #caption { left: 16px; bottom: 20px; } #mode { right: 16px; bottom: 22px; } }
 
 /* lighting picker (lightpick.js) — L hides, ?nopanel removes */
 #lightpick {

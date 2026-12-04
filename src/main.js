@@ -8,6 +8,7 @@
 //        both    F or G switch guided/free · H hides the room caption
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createStaff } from './staff.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -251,7 +252,7 @@ function createRoomCulling(group, zonesJson) {
 // ------------------------------------------------------------------------------------------------ input
 const keys = new Set();
 const look = { dx: 0, dy: 0 };
-let active = false, mode = Q.has('guided') ? 'guided' : 'free', captionOn = true;   // Kai 2026-12-02: free walk is the default
+let active = false, mode = Q.has('free') ? 'free' : 'guided', captionOn = true;   // Kai 2026-12-04: Alexandra's guided journey is the default again (?free = free walk; G toggles)
 const MOVE = { KeyW: 'f', KeyS: 'b', KeyA: 'l', KeyD: 'r' };
 
 canvas.addEventListener('click', () => { if (active && mode === 'free' && !document.pointerLockElement) canvas.requestPointerLock?.(); });
@@ -402,8 +403,21 @@ async function boot() {
     if (b.max.y > -4.9 || b.min.y < -5.1) return;
     o.geometry.translate(0, -drop, 0); o.userData.g0drop = true;
   });
+  // storefront sign (Kai 2026-12-04): the L'Escale Hermès wordmark centred on the walnut fascia over the entrance
+  // (fascia face x = -0.08 Blender, z 3.55-4.5). Cream letters with a soft self-glow, like halo-lit shop lettering.
+  {
+    const tex = await new THREE.TextureLoader().loadAsync(new URL('../assets/brand/escale_logo_cream.png', import.meta.url).href);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const W = 2.6, H = W * tex.image.height / tex.image.width;
+    const mat = new THREE.MeshStandardMaterial({ name: 'M_sign_escale', map: tex, transparent: true, alphaTest: 0.35,
+      roughness: 0.35, metalness: 0.0, emissive: 0xfff1df, emissiveMap: tex, emissiveIntensity: 0.55, depthWrite: true });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
+    sign.position.set(-0.092, 4.03, 0); sign.rotation.y = -Math.PI / 2; sign.name = 'escale_sign';
+    scene.add(sign);
+  }
+  const staff = Q.has('nostaff') ? null : await createStaff(scene, loader);
   const cull = createRoomCulling(group, zonesJson);
-  world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked };
+  world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked, staff };
   const start = Number(Q.get('stop')) || 0;
   tour.goTo(start, { instant: true });
   if (mode === 'free') player.fromCamera();
@@ -434,7 +448,7 @@ async function boot() {
     getState: () => ({ mode, stop: tour.index }) });
   setProgress(1);
   stepEl.textContent = 'Ready';
-  if (Q.has('auto') || pose) enter(); else enterBtn.hidden = false;
+  if (Q.has('auto') || pose) enter(); else { enterBtn.hidden = false; cover.classList.add('ready'); cover.addEventListener('click', enter, { once: true }); }
   requestAnimationFrame(loop);
 }
 
@@ -448,6 +462,35 @@ function enter() {
 }
 enterBtn.addEventListener('click', enter);
 
+// ------------------------------------------------------------------------------------------------ Alexandra's journey
+// caption card (time · place · one line from Canva slide 15) while the guided tour holds; the thin timeline at the
+// top mirrors the slide's 00:00 -> 00:45 line and only shows in the guided tour (Kai 2026-12-04)
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function setCaption(z) {
+  caption.classList.toggle('card', !!z.say);
+  caption.innerHTML = (z.time ? `<span class="cap-time">${esc(z.time)}</span>` : '') +
+    `<span class="cap-label">${esc(z.label)}</span>` + (z.say ? `<span class="cap-say">${esc(z.say)}</span>` : '');
+}
+let journeyEl = null, journeyKey = '';
+function updateJourney() {
+  if (!world) return;
+  if (!journeyEl) {
+    journeyEl = $('#journey');
+    const timed = world.tour.stops.map((s, i) => [s, i]).filter(([s]) => s.time);
+    journeyEl.innerHTML = timed.map(([s, i]) => `<li data-i="${i}"><span class="j-time">${esc(s.time)}</span><span class="j-name">${esc(s.label)}</span></li>`).join('');
+    journeyEl._idx = timed.map(([, i]) => i);
+  }
+  const on = active && mode === 'guided';
+  const cur = world.tour.index, idx = journeyEl._idx;
+  let reached = -1; idx.forEach((i, k) => { if (cur >= i) reached = k; });
+  const key = on + ':' + reached + ':' + cur;
+  if (key === journeyKey) return; journeyKey = key;
+  journeyEl.classList.toggle('on', on);
+  [...journeyEl.children].forEach((li, k) => { li.classList.toggle('done', k < reached || (k === reached && idx[k] !== cur));
+    li.classList.toggle('now', k === reached && idx[k] === cur); });
+  journeyEl.style.setProperty('--p', idx.length > 1 ? Math.max(0, reached) / (idx.length - 1) : 0);
+}
+
 function render() {
   if (sizeDirty) { sizeDirty = false; applySize(); }
   renderer.info.reset();
@@ -455,7 +498,7 @@ function render() {
 }
 
 // ------------------------------------------------------------------------------------------------ loop
-let last = performance.now(), t = 0, roomId = null, capT = 0;
+let last = performance.now(), t = 0, roomId = null, capT = 0, backLift = 1;
 const fpsEl = Q.has('debug') ? $('#debug') : null;
 if (fpsEl) fpsEl.hidden = false;
 let fpsAcc = 0, fpsN = 0;
@@ -482,7 +525,14 @@ function loop(now) {
     world.curtain.update(t, dt, camera);
     world.doors.update(dt, camera);
     if (!Q.has('nofids')) world.fids.update(now);
+    world.staff?.update(dt);
     world.lighting.update(camera.position, dt);
+    // back-wing lift (Kai 2026-12-04 "improve lighting in the back"): the live look has no room lamps (perf), so the
+    // small back rooms read dim under the lounge-captured fill. Ease the exposure up there instead (free on the M1).
+    { const zid = world.zones.at(camera.position)?.id || '';
+      const want = /^(sauna|hammam|quiet|shower)/.test(zid) ? 1.22 : zid === 'tea_bar' ? 1.12 : 1;
+      backLift += (want - backLift) * Math.min(1, dt * 2.5);
+      renderer.toneMappingExposure *= backLift; }
     // bloom only true emissives: the spa keeps its soft cove glow (1.4); the hall's sky/glass/stone never bloom (2.4)
     if (bloom) bloom.threshold = 2.4 - 1.0 * world.lighting.inside();
     // caption: while the guided tour HOLDS at a stop it always names the stop ("The silk curtain", or the sauna
@@ -492,14 +542,15 @@ function loop(now) {
     world.cull(z?.id);
     if (mode === 'guided' && !world.tour.moving) {
       const st = world.tour.stops[world.tour.index];
-      if (st) z = { id: 'stop:' + st.id, label: st.label };
+      if (st) z = { id: 'stop:' + st.id, label: st.label, time: st.time, say: st.say };
     }
     if (z && z.id !== roomId) {
       roomId = z.id;
       caption.classList.remove('on');
-      const label = z.label;
-      setTimeout(() => { if (roomId === z.id) { caption.textContent = label; caption.classList.add('on'); } }, 350);
+      const zz = z;
+      setTimeout(() => { if (roomId === zz.id) { setCaption(zz); caption.classList.add('on'); } }, 350);
     }
+    updateJourney();
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();
     if (fpsEl) {
@@ -510,4 +561,4 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-boot().catch((e) => { console.error(e); stepEl.textContent = 'Could not load the space. Is serve.py running?'; });
+boot().catch((e) => { console.error(e); stepEl.hidden = false; stepEl.textContent = 'Could not load the space.'; });
