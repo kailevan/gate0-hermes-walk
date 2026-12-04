@@ -75,6 +75,11 @@ export async function createStaff(scene, loader, zoneAt = null) {
       const vis = !P.c.seen || !zoneAt || P.c.seen.test(zid);
       if (P.root.visible !== vis) P.root.visible = vis;
       if (!vis) continue;
+      if (!P.pts && P.face !== undefined) {                 // standing staff told where to look (main.js staff.face)
+        const here = new THREE.Vector3(P.root.position.x, 0, P.root.position.z);
+        const tgt = P.face === 'camera' ? camFlat : (P.face ? b2t(...P.face) : b2t(...P.c.look));
+        P.yaw = angLerp(P.yaw, yawTo(here, tgt), 1 - Math.exp(-3 * dt)); P.root.rotation.y = P.yaw;
+      }
       let moving = false;
       if (P.pts) {
         const here = new THREE.Vector3(P.root.position.x, 0, P.root.position.z);
@@ -115,5 +120,7 @@ export async function createStaff(scene, loader, zoneAt = null) {
       if (d < min && d > 1e-4) { feet.x += (dx / d) * (min - d); feet.z += (dz / d) * (min - d); }
     }
   }
-  return { group, update, push, people };
+  // face(id, 'camera' | [x, y] plan point | null = back to their default look)
+  function face(id, target) { const P = people.find((q) => q.c.id === id); if (P) P.face = target; }
+  return { group, update, push, people, face };
 }

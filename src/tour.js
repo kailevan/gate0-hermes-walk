@@ -23,7 +23,9 @@ export function createTour({ camera, tourJson }) {
     const pos = b2t(s.pos[0], s.pos[1], eye);
     const look = b2t(...s.look);
     const { yaw, pitch } = yawPitch(pos, look);
-    return { ...s, s: (s.s / polyLen) * total, p: pos, q: quatFrom(yaw, pitch), yaw, pitch };
+    // glances (Kai round 6): passing point (x, y) within r, the head turns to look at (lx, ly, lz) for a moment
+    const glances = (s.glances || []).map(([x, y, lx, ly, lz, r]) => ({ p: b2t(x, y, eye), l: b2t(lx, ly, lz), r: r || 1 }));
+    return { ...s, s: (s.s / polyLen) * total, p: pos, q: quatFrom(yaw, pitch), yaw, pitch, glances };
   });
 
   const st = { s: 0, index: 0, move: null, fly: null, time: 0, holdQ: stops[0].q.clone(), baseQ: stops[0].q.clone(),
@@ -153,6 +155,10 @@ export function createTour({ camera, tourJson }) {
         const tq = tangentQ(st.s, m.dir) || stops[m.to].q;
         desired.copy(tq).slerp(stops[m.to].q, smooth(2.6, 0.4, remain));
         if (m.t < 0.8) desired.slerp(m.startQ, 1 - smooth(0, 0.8, m.t));
+        for (const g of stops[m.to].glances) {
+          const d = Math.hypot(basePos.x - g.p.x, basePos.z - g.p.z);
+          if (d < g.r) { const gl = yawPitch(basePos, g.l); desired.slerp(quatFrom(gl.yaw, gl.pitch), 0.85 * smooth(g.r, g.r * 0.3, d)); }
+        }
         st.baseQ.slerp(desired, 1 - Math.exp(-5.5 * dt));
         human(dt, k < 0.97);
         if (k >= 1) { st.move = null; st.holdQ.copy(st.baseQ); }

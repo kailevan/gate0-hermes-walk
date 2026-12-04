@@ -244,13 +244,15 @@ function createRoomCulling(group, zonesJson) {
   // apron/aircraft are never visible (the reception portal only shows the hall).
   return (zoneId, fwdX = 0) => {
     if (!zoneId || Q.has('nocull')) return;
-    const intoStore = (zoneId === 'reception' || zoneId === 'lounge') && fwdX > 0.5;
+    // (direction-aware hiding removed 2026-12-04: switching the huge hall back on mid-walk cost a 100-160 ms freeze
+    // leaving reception, worse than drawing it; the lounge still never draws the apron/aircraft)
+    const intoStore = false;
     const key = zoneId + (intoStore ? ':in' : '');
     if (key === last) return;
     last = key;
     const v = vis[zoneId]; if (!v) return;
     const hallHidden = !v.has('concourse') || intoStore;
-    const apronHidden = hallHidden || zoneId === 'lounge';
+    const apronHidden = hallHidden;   // (the lounge DOES see the apron: through the portal, across the hall, out of the far glazing)
     for (const m of group.children) { const r = m.userData.room;
       m.visible = (hallHidden && r === 'concourse') || (apronHidden && r === 'apron') ? false : (m.userData.shell || !known.has(r) || v.has(r)); }
   };
@@ -539,10 +541,11 @@ function updateCalm(dt, zid) {
 // ------------------------------------------------------------------------------------------------ spoken lines
 // The receptionist talks when Alexandra stands at the desk (arriving, and paying on the way out). Subtitle only.
 const LINES = {
-  reception: [[0.6, 'Bonjour, welcome to L’Escale Hermès.'], [3.8, 'May I see your boarding pass? … Singapore, boarding in forty-five minutes.'],
-    [8.0, 'Then I’d suggest the Terminal Reset: a thirty-minute massage. We’ll have you at your gate in time.']],
-  checkout: [[0.6, 'How was the Terminal Reset?'], [3.6, 'This is the Eau d’Orange Verte we used, and the Plein Air for the flight.'],
-    [7.6, 'That’s 355 euros. Bon voyage, Madame.']],
+  reception: { who: 'Receptionist', lines: [[0.6, 'Bonjour, welcome to L\u2019Escale Herm\u00e8s.'], [3.8, 'May I see your boarding pass? \u2026 Singapore, boarding in forty-five minutes.'],
+    [8.0, 'Then I\u2019d suggest the Terminal Reset: a thirty-minute massage. We\u2019ll have you at your gate in time.']] },
+  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour, Madame. I\u2019m Awa, I\u2019ll be looking after you.'], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
+  checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?'], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.'],
+    [7.6, 'That\u2019s 355 euros. Bon voyage, Madame.']] },
 };
 let sayEl = null, sayStop = null, sayT = 0, sayIdx = -1;
 function updateSay(dt) {
@@ -552,11 +555,11 @@ function updateSay(dt) {
   if (here !== sayStop) { sayStop = here; sayT = 0; sayIdx = -1; sayEl.classList.remove('on'); }
   if (!here) return;
   sayT += dt;
-  const L = LINES[here]; let i = -1; L.forEach(([t0], k) => { if (sayT >= t0) i = k; });
+  const L = LINES[here].lines; let i = -1; L.forEach(([t0], k) => { if (sayT >= t0) i = k; });
   if (i !== sayIdx) {
     sayIdx = i; sayEl.classList.remove('on');
     if (i >= 0) setTimeout(() => { if (sayStop === here && sayIdx === i) {
-      sayEl.querySelector('.say-who').textContent = 'Receptionist'; sayEl.querySelector('.say-line').textContent = L[i][1]; sayEl.classList.add('on'); } }, 300);
+      sayEl.querySelector('.say-who').textContent = LINES[here].who; sayEl.querySelector('.say-line').textContent = L[i][1]; sayEl.classList.add('on'); } }, 300);
   }
   if (i === L.length - 1 && sayT > L[i][0] + 5) sayEl.classList.remove('on');
 }
@@ -568,7 +571,7 @@ function updateSay(dt) {
 // Kai round 2: move like a person. Keyframes in the plan frame [x, y, eye z]; each segment eases in/out, positions
 // can bend through a "via" point, the head turns through an optional mid look, and walking adds a small step bob.
 // Bed t20_bed_1_n: x 14.24-15.06, y 5.63-7.57, top 0.75, head at the north wall; therapist stands at x 13.8 (west).
-const LIE_LOOK = [13.75, 5.2, 1.45];
+const LIE_LOOK = [14.45, 4.5, 2.15];   // Kai round 6: up toward the ceiling and the end of the table, not at the therapist
 const MASSAGE_IN = [
   { d: 2.8, p: [15.42, 6.5, 1.56], look: [14.6, 6.7, 0.95], bob: true },             // walk up to the bedside
   { d: 1.4, p: [15.36, 6.62, 1.56], look: [16.9, 4.7, 1.35] },                        // turn round, back to the bed
@@ -762,6 +765,10 @@ function loop(now) {
     updateJourney();
     updateCalm(dt, world.zones.at(camera.position)?.id || '');
     updateSay(dt);
+    if (world.staff) {   // Kai round 6: Awa greets you, then turns away to prepare the oils while you sit, lie and wake
+      const st = world.tour.stops[world.tour.index];
+      world.staff.face('therapist_f', cine?.kind === 'massage' ? [13.4, 9.8] : (st?.id === 'treatment' && !world.tour.moving ? 'camera' : null));
+    }
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();
     if (fpsEl) {
