@@ -389,6 +389,19 @@ async function boot() {
       if (!m.userData.g0off) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = /yellow/.test(n) ? -8 : -4; m.userData.g0off = true; }
     }
   });
+  // three ground sheets lie at exactly y = -5 out there (the hall export's big concrete underlay, the asphalt, the
+  // apron slabs) and z-fought past ~80 m (Kai 2026-12-04: "the concrete in the far still has some white strip ...
+  // glitching"). Stack them: apron slabs on top, asphalt 8 cm under, the hall's underlay 16 cm under. Merged
+  // geometry is in world space, so a plain translate. Only flat sheets near y = -5 move.
+  scene.traverse((o) => {
+    const m = o.isMesh && o.material; if (!m || Array.isArray(m) || o.userData.g0drop) return;
+    const n = m.name, r = o.userData.room;
+    const drop = n === 'g0_asphalt' ? 0.08 : (n === 'g0_concrete' && r === 'concourse') ? 0.16 : 0;
+    if (!drop) return;
+    o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox;
+    if (b.max.y > -4.9 || b.min.y < -5.1) return;
+    o.geometry.translate(0, -drop, 0); o.userData.g0drop = true;
+  });
   const cull = createRoomCulling(group, zonesJson);
   world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked };
   const start = Number(Q.get('stop')) || 0;

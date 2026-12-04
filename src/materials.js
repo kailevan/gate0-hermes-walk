@@ -106,9 +106,9 @@ const T = {
   hallStone: { set: 'marble14', s: 0.8, tint: '#F3F2EE', r: 0.08, d: 0.25, n: 0.1, rv: 0.1 },   // glossy (a clearcoat cost ~15 ms on the floor-filling view: dropped)
   stoneRough: { set: 'trav3', nset: 'granite_tile', s: 1.0, ns: 0.8, tint: '#A8A096', r: 0.85, d: 0.5, n: 0.9 },
   concFloor: { set: 'marble14', s: 1.6, tint: '#C3BBAE', r: 0.2, d: 0.8, n: 0.3 },     // polished pale limestone walkway
-  concrete: { set: 'concrete_floor_worn_001', s: 3.0, tint: '#A3A099', r: 0.9, d: 0.8, n: 0.6 },
+  concrete: { set: 'concrete_floor_worn_001', s: 3.0, tint: '#A3A099', r: 0.9, d: 1.0, n: 0.6, stripe: [5.0, 0.025, 0.14, 3] },   // apron slabs 5 m (mode 3)
   concretePot: { set: 'concrete_floor_worn_001', s: 1.0, tint: '#B5AEA3', r: 0.85, d: 0.5, n: 0.5 },
-  asphalt: { set: 'clean_asphalt', s: 3.0, tint: '#46484A', r: 0.9, d: 0.8, n: 0.6 },
+  asphalt: { set: 'clean_asphalt', s: 3.0, tint: '#46484A', r: 0.9, d: 1.0, n: 0.6, stripe: [12.0, 0.0, 0.08, 3] },   // no joints, just patching + stains
   hermes: { set: 'leather_white', s: 0.3, tint: '#F37021', r: 0.5, d: 0.3, n: 0.5 },
   silkCarre: { set: 'terlenka', s: 0.08, tint: '#F1E6D2', r: 0.35, d: 0.15, n: 0.1, phys: { sheen: 0.5, sheenRoughness: 0.3, sheenColor: '#FFF4E2' } },
   // the Codex robe print, projected (Tripo robe / shop-window carrés have no clean 1:1 UVs); tint = the print's mean
@@ -202,7 +202,10 @@ uniform sampler2D tAlb; uniform sampler2D tNor; uniform sampler2D tRgh;
 uniform float uScale; uniform float uNScale; uniform vec3 uMean; uniform float uDetail;
 uniform float uNStr; uniform float uRVar; uniform float uHasAlb;
 uniform sampler2D tScr; uniform float uScrAmt;
-uniform vec4 uStripe; uniform vec3 uStripeCol;   // period m, joint m, tone variation, mode (0 off, 1 strips, 2 two-tone)
+uniform vec4 uStripe; uniform vec3 uStripeCol;
+float g0h(vec2 i) { return fract(sin(dot(i, vec2(12.9898, 78.233))) * 43758.5453); }
+float g0vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(g0h(i), g0h(i + vec2(1.0, 0.0)), f.x), mix(g0h(i + vec2(0.0, 1.0)), g0h(i + vec2(1.0, 1.0)), f.x), f.y); }   // period m, joint m, tone variation, mode (0 off, 1 strips, 2 two-tone)
 vec3 triW(vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); return w / (w.x + w.y + w.z); }
 vec4 triTex(sampler2D t, vec3 p, vec3 w) {
   // walls, floors and ceilings face one axis: one fetch instead of three (blend only on curved / sloped faces)
@@ -213,7 +216,22 @@ vec4 triTex(sampler2D t, vec3 p, vec3 w) {
 }
 `;
 const STRIPE = /* glsl */`
-if (uStripe.w > 0.5) {               // bands of constant plan-y (three z): across the hall
+if (uStripe.w > 2.5) {
+  // mode 3 (apron, 2026-12-04, Kai: "outside a bit more texture/detail"): poured slabs on a plan grid of uStripe.x m,
+  // each its own tone (uStripe.z), sawn joints uStripe.y m wide, plus big soft stains / tyre-worn patches that keep
+  // the ground from reading as one flat sheet at 50-300 m. Joints fade out before they go sub-pixel (no shimmer).
+  vec2 g = vTriP.xz / uStripe.x; vec2 sid = floor(g), sf = fract(g);
+  vec2 fw2 = max(fwidth(g), vec2(1e-4)); float fwm = max(fw2.x, fw2.y);
+  float h = g0h(sid + 3.7);
+  diffuseColor.rgb *= 1.0 + (h - 0.5) * uStripe.z * (1.0 - smoothstep(0.6, 1.2, fwm));
+  if (uStripe.y > 0.0) {
+    vec2 jw = max(vec2(uStripe.y / uStripe.x), fw2);
+    vec2 jj = smoothstep(vec2(0.0), jw, sf) * smoothstep(vec2(0.0), jw, 1.0 - sf);
+    diffuseColor.rgb *= mix(1.0, mix(0.6, 1.0, jj.x * jj.y), 1.0 - smoothstep(0.12, 0.35, fwm));
+  }
+  float st = g0vn(vTriP.xz / 26.0) * 0.6 + g0vn(vTriP.xz / 7.5 + 11.0) * 0.4;
+  diffuseColor.rgb *= mix(0.8, 1.1, smoothstep(0.15, 0.85, st));
+} else if (uStripe.w > 0.5) {               // bands of constant plan-y (three z): across the hall
   // anti-aliased (Kai 2 Dec: "things in the distance flicker"): fw = stripe periods per pixel; the strip detail fades
   // out before it goes sub-pixel, and the carpet's two-tone wave is box-filtered over the pixel footprint
   float zc = vTriP.z / uStripe.x; float sid = floor(zc); float sf = fract(zc);
