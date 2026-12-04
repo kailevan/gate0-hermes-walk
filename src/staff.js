@@ -12,7 +12,7 @@ const BASE = new URL('../assets/staff/', import.meta.url).href;
 const CAST = [
   ['reception_f',  1.64, [3.55, 0.05],  [0.9, -0.6],  'idle'],    // behind the oval desk, greeting the door
   ['therapist_m',  1.80, [11.8, 1.9],   [7.1, 0.0],   'idle'],    // lounge, waiting to lead her to the treatment room
-  ['therapist_f',  1.68, [13.0, 6.9],   [15.6, 5.2],  'idle'],    // treatment room for two, beside the bed
+  ['therapist_f',  1.68, [13.82, 6.75], [14.65, 6.75], 'idle'],  // treatment room for two, in the aisle beside Alexandra's bed (t20_bed_1_n)
   ['tea_host_f',   1.66, [19.25, 1.6],  [19.0, -2.6], 'idle'],    // tea bar, at the counter end
 ];
 

@@ -283,9 +283,11 @@ addEventListener('keydown', (e) => {
   if (next || prev || num || c === 'Home') {
     e.preventDefault();
     if (mode === 'free') { setMode('guided'); if (!num && c !== 'Home') return; }
+    if (cine) return;                                    // the massage scene plays to its end
+    if (next && !world.tour.moving && world.tour.stops[world.tour.index]?.id === 'treatment' && !massageDone) { startMassage(); return; }
     if (next) world.tour.next();
     else if (prev) world.tour.prev();
-    else if (c === 'Home') world.tour.goTo(0);
+    else if (c === 'Home') { world.tour.goTo(0); massageDone = false; calmFree = .08; }
     else { const i = world.tour.stops.findIndex((s) => s.key === num); if (i >= 0) world.tour.goTo(i); }
   }
 });
@@ -491,6 +493,75 @@ function updateJourney() {
   journeyEl.style.setProperty('--p', idx.length > 1 ? Math.max(0, reached) / (idx.length - 1) : 0);
 }
 
+// ------------------------------------------------------------------------------------------------ relaxation meter
+// Alexandra's calm, 0..1 (Kai 2026-12-04): stressed at the gate, refreshed back at the gate. Guided: per stop (the big
+// jump happens during the massage); free walk: by the room you're in, never going back down.
+const CALM_STOP = { gate: .08, departures: .1, storefront: .14, reception: .24, changing: .38, lounge: .5, treatment: .58, quiet: .9, hammam: .92,
+  sauna: .93, tea: .96, checkout: .97, out: 1 };
+const CALM_ROOM = [[/^concourse/, .14], [/^reception/, .24], [/^changing/, .38], [/^lounge/, .5], [/^treatment/, .6], [/^(quiet|hammam|sauna|shower)/, .9], [/^tea/, .96]];
+const CALM_WORDS = [[.2, 'Stressed'], [.36, 'Tense'], [.55, 'Settling'], [.75, 'Calm'], [.94, 'Relaxed'], [2, 'Refreshed']];
+let calmEl = null, calmShown = 0, calmTarget = 0.08, calmFree = 0.08, calmWord = '';
+function updateCalm(dt, zid) {
+  if (!calmEl) calmEl = $('#calm');
+  if (mode === 'guided' && !cine) {
+    const st = world.tour.stops[world.tour.index];
+    if (st && CALM_STOP[st.id] != null) calmTarget = st.id === 'treatment' && massageDone ? .88 : CALM_STOP[st.id];
+  } else if (mode === 'free') {
+    for (const [re, v] of CALM_ROOM) if (re.test(zid)) { calmFree = Math.max(calmFree, v); break; }
+    calmTarget = calmFree;
+  }
+  calmShown += (calmTarget - calmShown) * Math.min(1, dt * 0.9);
+  calmEl.style.setProperty('--v', calmShown.toFixed(4));
+  const w = CALM_WORDS.find(([t]) => calmShown < t)[1];
+  if (w !== calmWord) { calmWord = w; calmEl.querySelector('.calm-word').textContent = w; }
+  calmEl.classList.toggle('on', active);
+}
+
+// ------------------------------------------------------------------------------------------------ the massage
+// At the treatment stop, "next" first plays this (Kai 2026-12-04: "you go in, lie down and close your eyes briefly"):
+// lower onto t20_bed_1_n (head at the north wall), lie looking up past the feet, eyelids close, "Thirty minutes later",
+// eyes open, a breath, then sit back up to the stop pose. Plan frame -> three: (x, z, -y).
+const BED = { head: [14.645, 7.2], z: 0.98, look: [13.75, 5.2, 1.45] };   // head turned a little toward the therapist
+let cine = null, massageDone = false;
+const eyesEl = () => $('#eyes');
+function startMassage() {
+  const T = THREE, p0 = camera.position.clone(), q0 = camera.quaternion.clone();
+  const pLie = new T.Vector3(BED.head[0], BED.z, -BED.head[1]);
+  const m = new T.Matrix4().lookAt(pLie, new T.Vector3(BED.look[0], BED.look[2], -BED.look[1]), new T.Vector3(0, 1, 0));
+  const qLie = new T.Quaternion().setFromRotationMatrix(m);
+  const pMid = new T.Vector3(BED.head[0] - 0.55, 1.25, -(BED.head[1] - 0.6));   // step to the bedside, then lie down
+  cine = { t: 0, p0, q0, pLie, qLie, pMid, textSet: false };
+  caption.classList.remove('on');
+  setTimeout(() => { if (cine) { setCaption({ label: 'The Terminal Reset', say: 'She lies down. Thirty minutes, timed to her boarding.' }); caption.classList.add('on'); } }, 400);
+}
+const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (-15 + 6 * x));
+function runCine(dt) {
+  const c = cine; c.t += dt; const t = c.t, E = eyesEl(), txt = E.querySelector('.eyes-text');
+  // 0-4.2 s: bedside, then down onto the bed
+  if (t < 4.2) {
+    const a = ease(t / 4.2);
+    const p = a < 0.5 ? c.p0.clone().lerp(c.pMid, ease(a * 2)) : c.pMid.clone().lerp(c.pLie, ease((a - 0.5) * 2));
+    camera.position.copy(p); camera.quaternion.copy(c.q0).slerp(c.qLie, ease(Math.min(1, t / 3.6)));
+  } else if (t < 16.5) { camera.position.copy(c.pLie); camera.quaternion.copy(c.qLie); }
+  // eyelids: close 6.0-7.6, closed till 11.0 (text), open with one soft blink 11.0-13.0
+  let lid = 0;
+  if (t > 6 && t < 7.6) lid = ease((t - 6) / 1.6);
+  else if (t >= 7.6 && t < 11) lid = 1;
+  else if (t >= 11 && t < 13) { const u = (t - 11) / 2; lid = u < .45 ? 1 - ease(u / .45) * .7 : u < .6 ? .3 + ease((u - .45) / .15) * .6 : .9 * (1 - ease((u - .6) / .4)); }
+  E.style.setProperty('--c', lid.toFixed(3));
+  if (t > 8 && t < 10.3 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
+  if (t >= 10.3) txt.classList.remove('on');
+  if (t > 7.6 && t < 11) calmTarget = .88;                  // the big exhale happens with the eyes closed
+  if (t > 13.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
+    setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
+  // 16.5-20 s: sit up, back to the stop pose
+  if (t >= 16.5) {
+    const a = ease(Math.min(1, (t - 16.5) / 3.5));
+    camera.position.copy(c.pLie).lerp(c.p0, a); camera.quaternion.copy(c.qLie).slerp(c.q0, a);
+    if (a >= 1) { cine = null; massageDone = true; E.style.setProperty('--c', 0); roomId = null; }
+  }
+}
+
 function render() {
   if (sizeDirty) { sizeDirty = false; applySize(); }
   renderer.info.reset();
@@ -518,7 +589,7 @@ function loop(now) {
       if (keys.has('f')) y += 1; if (keys.has('b')) y -= 1; if (keys.has('r')) x += 1; if (keys.has('l')) x -= 1;
       const l = Math.hypot(x, y) || 1;
       world.player.update(dt, { x: x / l, y: y / l }, keys.has('run'));
-    } else world.tour.update(dt);
+    } else if (cine) runCine(dt); else world.tour.update(dt);
   }
   look.dx = 0; look.dy = 0;
   if (world) {
@@ -551,6 +622,7 @@ function loop(now) {
       setTimeout(() => { if (roomId === zz.id) { setCaption(zz); caption.classList.add('on'); } }, 350);
     }
     updateJourney();
+    updateCalm(dt, world.zones.at(camera.position)?.id || '');
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();
     if (fpsEl) {
