@@ -113,7 +113,7 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 .calm-who { font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: rgba(255, 252, 247, .78); align-self: center; }
 .calm-word { font: italic 440 21px/1 var(--serif); text-align: right; }
 .calm-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 252, 247, .2); position: relative; overflow: hidden; }
-.calm-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; width: calc(var(--v, 0) * 100%); background: linear-gradient(90deg, #8f99a3, #d9b28a 50%, #f08a4b); }
+.calm-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; width: calc(var(--v, 0) * 100%); background: var(--col, #c8432f); box-shadow: 0 0 10px var(--col, #c8432f); }   /* red = stressed -> amber -> green = relaxed (Kai round 5) */
 
 /* spoken lines (the receptionist) */
 #say { position: fixed; left: 50%; bottom: 46px; transform: translate(-50%, 6px); z-index: 5; margin: 0; pointer-events: none;

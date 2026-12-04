@@ -526,6 +526,11 @@ function updateCalm(dt, zid) {
   }
   calmShown += (calmTarget - calmShown) * Math.min(1, dt * 0.9);
   calmEl.style.setProperty('--v', calmShown.toFixed(4));
+  // colour follows calm (Kai round 5): red (stress) -> amber -> green (relaxed)
+  { const stops = [[0, [200, 54, 40]], [0.45, [222, 150, 52]], [0.8, [120, 176, 88]], [1, [70, 170, 100]]];
+    let i = 0; while (i < stops.length - 2 && calmShown > stops[i + 1][0]) i++;
+    const [a0, c0] = stops[i], [a1, c1] = stops[i + 1], k = Math.min(1, Math.max(0, (calmShown - a0) / (a1 - a0)));
+    calmEl.style.setProperty('--col', `rgb(${c0.map((v, j) => Math.round(v + (c1[j] - v) * k)).join(',')})`); }
   const w = CALM_WORDS.find(([t]) => calmShown < t)[1];
   if (w !== calmWord) { calmWord = w; calmEl.querySelector('.calm-word').textContent = w; }
   calmEl.classList.toggle('on', active);
