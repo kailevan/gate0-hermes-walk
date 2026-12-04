@@ -4,8 +4,10 @@
   --ink: #2b2724;
   --ink-soft: rgba(43, 39, 36, .55);
   --accent: #b8572a;            /* orange only as a thin accent */
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  /* hermes.com type system: EB Garamond (editorial, mostly italic ~440), Manrope (UI; labels 10px/700/uppercase/1px), Overpass Mono (kickers) */
+  --serif: "EB Garamond", "Bell MT", Garamond, Georgia, serif;
+  --sans: Manrope, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "Overpass Mono", "Gill Sans MT", monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: #efe9e1; } }
 * { box-sizing: border-box; }
@@ -24,7 +26,7 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 .cover-bar { display: block; height: 100%; background: var(--ink); transform-origin: left; transform: scaleX(0); transition: transform .25s linear; }
 #cover.ready .cover-progress { opacity: 0; }
 .cover-enter {
-  margin-top: -14px; font: 500 10.5px/1 var(--sans); letter-spacing: .28em; text-transform: uppercase; color: var(--ink);
+  margin-top: -14px; font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: var(--ink);
   background: none; border: 0; padding: 12px 18px; cursor: pointer; opacity: 0; transition: opacity .8s ease .2s;
 }
 .cover-enter[hidden] { display: inline-block; visibility: hidden; }
@@ -100,15 +102,26 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 #lightpick .lp-foot button { flex: 1; text-align: center; letter-spacing: .08em; text-transform: uppercase; font-size: 9.5px; }
 #lightpick .lp-note { margin: 8px 0 0; opacity: .6; }
 
-/* relaxation meter (Kai 2026-12-04): Alexandra goes from stressed to refreshed along the journey */
-#calm { position: fixed; right: 32px; bottom: 52px; z-index: 5; pointer-events: none; width: 168px; opacity: 0; transition: opacity .8s ease;
-  display: grid; grid-template-columns: 1fr auto; row-gap: 8px; color: rgba(255, 252, 247, .9); text-shadow: 0 1px 8px rgba(0, 0, 0, .3); }
+/* Kai round 3: the ONLY interface = one clearly visible relaxation bar (+ the receptionist's spoken lines).
+   Captions, journey timeline, key hints and the mode label are hidden. */
+#caption, #journey, #hint, #mode { display: none !important; }
+#calm { position: fixed; left: 50%; top: 28px; transform: translateX(-50%); z-index: 5; pointer-events: none; width: min(380px, calc(100vw - 48px));
+  display: grid; grid-template-columns: 1fr auto; row-gap: 10px; padding: 14px 18px 16px; border-radius: 3px;
+  background: rgba(24, 21, 18, .42); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  color: rgba(255, 252, 247, .95); opacity: 0; transition: opacity .8s ease; }
 #calm.on { opacity: 1; }
-.calm-who { font: 500 9.5px/1 var(--sans); letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 252, 247, .6); }
-.calm-word { font: 400 14px/1 var(--serif); text-align: right; }
-.calm-bar { grid-column: 1 / -1; height: 2px; background: rgba(255, 252, 247, .25); position: relative; overflow: hidden; }
-.calm-bar i { position: absolute; inset: 0 auto 0 0; width: calc(var(--v, 0) * 100%); background: linear-gradient(90deg, #9aa3ab, #e0b58a 55%, #f0a46e); }
-@media (max-width: 600px) { #calm { right: 16px; bottom: 44px; width: 132px; } }
+.calm-who { font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: rgba(255, 252, 247, .78); align-self: center; }
+.calm-word { font: italic 440 21px/1 var(--serif); text-align: right; }
+.calm-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 252, 247, .2); position: relative; overflow: hidden; }
+.calm-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; width: calc(var(--v, 0) * 100%); background: linear-gradient(90deg, #8f99a3, #d9b28a 50%, #f08a4b); }
+
+/* spoken lines (the receptionist) */
+#say { position: fixed; left: 50%; bottom: 46px; transform: translate(-50%, 6px); z-index: 5; margin: 0; pointer-events: none;
+  max-width: min(640px, calc(100vw - 48px)); text-align: center; opacity: 0; transition: opacity .6s ease, transform .6s ease; }
+#say.on { opacity: 1; transform: translate(-50%, 0); }
+#say span { display: block; }
+.say-who { font: 400 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: #f3b98f; margin-bottom: 9px; text-shadow: 0 1px 10px rgba(0,0,0,.5); }
+.say-line { font: italic 440 24px/1.3 var(--serif); color: #fffaf3; text-shadow: 0 1px 14px rgba(0, 0, 0, .55), 0 0 2px rgba(0,0,0,.4); }
 
 /* eyes closing during the massage */
 #eyes { position: fixed; inset: 0; z-index: 7; pointer-events: none; display: flex; align-items: center; justify-content: center; --c: 0; }
@@ -116,6 +129,6 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   transition: none; border-radius: 0 0 50% 50% / 0 0 22% 22%; }
 #eyes::before { top: 0; transform: translateY(calc((var(--c) - 1) * 100%)); }
 #eyes::after { bottom: 0; transform: translateY(calc((1 - var(--c)) * 100%)); border-radius: 50% 50% 0 0 / 22% 22% 0 0; }
-.eyes-text { position: relative; z-index: 1; margin: 0; font: italic 400 22px/1.3 var(--serif); color: rgba(255, 245, 232, .88); letter-spacing: .02em;
+.eyes-text { position: relative; z-index: 1; margin: 0; font: italic 440 26px/1.3 var(--serif); color: rgba(255, 245, 232, .88); letter-spacing: .02em;
   opacity: 0; transition: opacity 1.2s ease; }
 .eyes-text.on { opacity: 1; }

@@ -239,20 +239,27 @@ function createRoomCulling(group, zonesJson) {
   }
   const known = new Set(Z.map((z) => z.id).concat(['apron']));
   let last = null;
-  return (zoneId) => {
-    if (!zoneId || zoneId === last || Q.has('nocull')) return;
-    last = zoneId;
+  // direction-aware (Kai 2026-12-04, stutters in the boutique/lounge): standing in reception or the lounge while
+  // facing INTO the store (+x, within ~60 deg) the hall + aircraft are behind you: skip them. From the lounge the
+  // apron/aircraft are never visible (the reception portal only shows the hall).
+  return (zoneId, fwdX = 0) => {
+    if (!zoneId || Q.has('nocull')) return;
+    const intoStore = (zoneId === 'reception' || zoneId === 'lounge') && fwdX > 0.5;
+    const key = zoneId + (intoStore ? ':in' : '');
+    if (key === last) return;
+    last = key;
     const v = vis[zoneId]; if (!v) return;
-    const hallHidden = !v.has('concourse');
+    const hallHidden = !v.has('concourse') || intoStore;
+    const apronHidden = hallHidden || zoneId === 'lounge';
     for (const m of group.children) { const r = m.userData.room;
-      m.visible = (hallHidden && (r === 'concourse' || r === 'apron')) ? false : (m.userData.shell || !known.has(r) || v.has(r)); }
+      m.visible = (hallHidden && r === 'concourse') || (apronHidden && r === 'apron') ? false : (m.userData.shell || !known.has(r) || v.has(r)); }
   };
 }
 
 // ------------------------------------------------------------------------------------------------ input
 const keys = new Set();
 const look = { dx: 0, dy: 0 };
-let active = false, mode = Q.has('guided') ? 'guided' : 'free', captionOn = true;   // Kai 2026-12-04 (2): free walk in the hall while he talks; the guided journey starts inside the boutique
+let active = false, mode = Q.has('free') ? 'free' : 'guided', captionOn = true;   // Kai 2026-12-04 (3): fully guided from the gate (?free = free walk)
 const MOVE = { KeyW: 'f', KeyS: 'b', KeyA: 'l', KeyD: 'r' };
 
 canvas.addEventListener('click', () => { if (active && mode === 'free' && !document.pointerLockElement) canvas.requestPointerLock?.(); });
@@ -297,7 +304,6 @@ addEventListener('keyup', (e) => { if (MOVE[e.code]) keys.delete(MOVE[e.code]); 
 const insideStore = () => camera.position.x > 0.3;
 function setMode(m) {
   if (m === mode) return;
-  if (m === 'guided' && !insideStore()) { hint.textContent = 'Walk into the boutique to begin Alexandra\u2019s journey'; flashHint(); return; }
   mode = m;
   if (mode === 'free') { world.player.fromCamera(); }
   else { if (document.pointerLockElement) document.exitPointerLock(); world.tour.enterFrom(camera.position); keys.clear(); }
@@ -420,7 +426,7 @@ async function boot() {
     sign.position.set(-0.092, 4.03, 0); sign.rotation.y = -Math.PI / 2; sign.name = 'escale_sign';
     scene.add(sign);
   }
-  const staff = Q.has('nostaff') ? null : await createStaff(scene, loader);
+  const staff = Q.has('nostaff') ? null : await createStaff(scene, loader, (p) => zones.at(p));
   if (staff) player.setBlockers(staff.push);
   const cull = createRoomCulling(group, zonesJson);
   world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked, staff };
@@ -524,6 +530,31 @@ function updateCalm(dt, zid) {
   calmEl.classList.toggle('on', active);
 }
 
+// ------------------------------------------------------------------------------------------------ spoken lines
+// The receptionist talks when Alexandra stands at the desk (arriving, and paying on the way out). Subtitle only.
+const LINES = {
+  reception: [[0.6, 'Bonjour, welcome to L’Escale Hermès.'], [3.8, 'May I see your boarding pass? … Singapore, boarding in forty-five minutes.'],
+    [8.0, 'Then I’d suggest the Terminal Reset: a thirty-minute massage. We’ll have you at your gate in time.']],
+  checkout: [[0.6, 'How was the Terminal Reset?'], [3.6, 'This is the Eau d’Orange Verte we used, and the Plein Air for the flight.'],
+    [7.6, 'That’s 355 euros. Bon voyage, Madame.']],
+};
+let sayEl = null, sayStop = null, sayT = 0, sayIdx = -1;
+function updateSay(dt) {
+  if (!sayEl) sayEl = $('#say');
+  const st = world.tour.stops[world.tour.index];
+  const here = mode === 'guided' && !world.tour.moving && !cine && st && LINES[st.id] ? st.id : null;
+  if (here !== sayStop) { sayStop = here; sayT = 0; sayIdx = -1; sayEl.classList.remove('on'); }
+  if (!here) return;
+  sayT += dt;
+  const L = LINES[here]; let i = -1; L.forEach(([t0], k) => { if (sayT >= t0) i = k; });
+  if (i !== sayIdx) {
+    sayIdx = i; sayEl.classList.remove('on');
+    if (i >= 0) setTimeout(() => { if (sayStop === here && sayIdx === i) {
+      sayEl.querySelector('.say-who').textContent = 'Receptionist'; sayEl.querySelector('.say-line').textContent = L[i][1]; sayEl.classList.add('on'); } }, 300);
+  }
+  if (i === L.length - 1 && sayT > L[i][0] + 5) sayEl.classList.remove('on');
+}
+
 // ------------------------------------------------------------------------------------------------ the massage
 // At the treatment stop, "next" first plays this (Kai 2026-12-04: "you go in, lie down and close your eyes briefly"):
 // lower onto t20_bed_1_n (head at the north wall), lie looking up past the feet, eyelids close, "Thirty minutes later",
@@ -565,14 +596,13 @@ function sampleTrack(segs, t, outP, outQ) {
       const u = ease(Math.min(1, Math.max(0, (t - acc) / g.d)));
       if (g.via) { const a = 1 - u; outP.set(0, 0, 0).addScaledVector(g.p0, a * a).addScaledVector(g.via, 2 * a * u).addScaledVector(g.p1, u * u); }
       else outP.copy(g.p0).lerp(g.p1, u);
-      if (g.bob) outP.y += Math.sin(Math.min(1, (t - acc) / g.d) * Math.PI * 4.5) * 0.016 * Math.sin(Math.PI * Math.min(1, (t - acc) / g.d));
       if (g.qm) { if (u < 0.5) outQ.copy(g.q0).slerp(g.qm, ease(u * 2)); else outQ.copy(g.qm).slerp(g.q1, ease((u - 0.5) * 2)); }
       else outQ.copy(g.q0).slerp(g.q1, u);
-      return t >= acc + g.d;
+      return g.bob;
     }
     acc += g.d;
   }
-  return true;
+  return false;
 }
 const trackLen = (segs) => segs.reduce((a, g) => a + g.d, 0);
 function startMassage() {
@@ -581,7 +611,10 @@ function startMassage() {
   const last = inn[inn.length - 1];
   const out = buildTrack(MASSAGE_OUT, last.p1, last.q1);
   const st = world.tour.stops[world.tour.index];
-  out.push({ d: 2.6, p0: out[out.length - 1].p1, p1: p0.clone(), via: null, q0: out[out.length - 1].q1, q1: q0.clone(), qm: null, bob: true });   // walk back
+  // Kai round 3: no turning back to the old view: stand up and walk off the way the route leaves the room, then the
+  // tour carries straight on to the next stop (one click for the whole treatment)
+  const leave = world.tour.leaveQ(world.tour.index);
+  out.push({ d: 1.6, p0: out[out.length - 1].p1, p1: p0.clone(), via: null, q0: out[out.length - 1].q1, q1: leave.clone(), qm: null, bob: true });
   cine = { t: 0, inn, out, tIn: trackLen(inn), tOut: trackLen(out), phase: 'in', pt: 0 };
   caption.classList.remove('on');
   setTimeout(() => { if (cine) { setCaption({ label: 'The Terminal Reset', say: 'She sits on the edge of the table, then lies back. Thirty minutes, timed to her boarding.' }); caption.classList.add('on'); } }, 400);
@@ -592,12 +625,12 @@ function runCine(dt) {
   const c = cine, E = eyesEl(), txt = E.querySelector('.eyes-text');
   c.t += dt; c.pt += dt;
   if (c.phase === 'in') {
-    sampleTrack(c.inn, c.pt, _p, _q); camera.position.copy(_p); camera.quaternion.copy(_q);
+    world.tour.handheld(dt, _p, _q, sampleTrack(c.inn, c.pt, _p, _q));
     if (c.pt >= c.tIn) { c.phase = 'lie'; c.pt = 0; }
   } else if (c.phase === 'lie') {
     // lying: a slow breath in the eye height; eyelids close 1.6-3.0, closed until 6.0 (text), open with a soft blink
     const last = c.inn[c.inn.length - 1];
-    camera.position.copy(last.p1); camera.position.y += Math.sin(c.pt * 1.2) * 0.004; camera.quaternion.copy(last.q1);
+    world.tour.handheld(dt * 0.5, last.p1, last.q1, false);
     const t = c.pt; let lid = 0;
     if (t > 1.6 && t < 3.0) lid = ease((t - 1.6) / 1.4);
     else if (t >= 3.0 && t < 6.0) lid = 1;
@@ -610,8 +643,8 @@ function runCine(dt) {
       setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
     if (t >= 10.5) { c.phase = 'out'; c.pt = 0; }
   } else {
-    sampleTrack(c.out, c.pt, _p, _q); camera.position.copy(_p); camera.quaternion.copy(_q);
-    if (c.pt >= c.tOut) { cine = null; massageDone = true; E.style.setProperty('--c', 0); roomId = null; }
+    world.tour.handheld(dt, _p, _q, sampleTrack(c.out, c.pt, _p, _q));
+    if (c.pt >= c.tOut) { cine = null; massageDone = true; E.style.setProperty('--c', 0); roomId = null; world.tour.syncFrom(c.out[c.out.length - 1].q1); world.tour.next(); }
   }
 }
 
@@ -624,6 +657,7 @@ function render() {
 // ------------------------------------------------------------------------------------------------ loop
 let last = performance.now(), t = 0, roomId = null, capT = 0, backLift = 1;
 const doorAhead = [];
+const _fwd = new THREE.Vector3();
 let offered = false;
 const fpsEl = Q.has('debug') ? $('#debug') : null;
 if (fpsEl) fpsEl.hidden = false;
@@ -668,7 +702,7 @@ function loop(now) {
     // and hammam framed through their doors from the quiet room); gliding or in free walk it names the room
     // the camera is in
     let z = world.zones.at(camera.position);
-    world.cull(z?.id);
+    camera.getWorldDirection(_fwd); world.cull(z?.id, _fwd.x);
     if (mode === 'guided' && !world.tour.moving) {
       const st = world.tour.stops[world.tour.index];
       if (st) z = { id: 'stop:' + st.id, label: st.label, time: st.time, say: st.say };
@@ -680,8 +714,8 @@ function loop(now) {
       setTimeout(() => { if (roomId === zz.id) { setCaption(zz); caption.classList.add('on'); } }, 350);
     }
     updateJourney();
-    if (mode === 'free' && !offered && insideStore()) { offered = true; hint.textContent = '→ Begin Alexandra\u2019s journey'; flashHint(); }
     updateCalm(dt, world.zones.at(camera.position)?.id || '');
+    updateSay(dt);
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();
     if (fpsEl) {

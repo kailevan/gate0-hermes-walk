@@ -16,18 +16,18 @@ const WALK_SPEED = 0.62;            // m/s: unhurried spa pace; the in-place wal
 const BODY_R = 0.26;                // collision radius of a person
 // id, height m, plan (x, y), plan point they face (standing), patrol (plan points, walked back and forth)
 const CAST = [
-  { id: 'reception_f', h: 1.64, p: [3.55, 0.05], look: [0.9, -0.6] },                       // behind the oval desk
+  { id: 'reception_f', h: 1.64, p: [3.55, 0.05], look: [0.9, -0.6], seen: /^(reception|concourse|lounge|changing)/ },                       // behind the oval desk
   { id: 'therapist_m', h: 1.80, p: [13.8, -1.6], look: [7.1, 0.0],                             // lounge, south aisle
-    patrol: [[9.0, -1.6], [11.4, -1.65], [13.8, -1.6]], pause: [3.5, 6] },                    // (guided uses the north side)
-  { id: 'therapist_f', h: 1.68, p: [13.82, 6.75], look: [14.65, 6.75] },                    // beside Alexandra's bed
+    patrol: [[9.0, -1.6], [11.4, -1.65], [13.8, -1.6]], pause: [3.5, 6], seen: /^(lounge|reception|changing|treatment|tea)/ },                    // (guided uses the north side)
+  { id: 'therapist_f', h: 1.68, p: [13.82, 6.75], look: [14.65, 6.75], seen: /^(treatment20_n|lounge)/ },                    // beside Alexandra's bed
   { id: 'tea_host_f', h: 1.66, p: [19.5, -0.6], look: [18.8, -0.6],                           // tea bar, counter side
-    patrol: [[19.5, -0.7], [19.5, 1.35]], pause: [4, 7] },
+    patrol: [[19.5, -0.7], [19.5, 1.35]], pause: [4, 7], seen: /^(tea|lounge|quiet)/ },
 ];
 const b2t = (x, y) => new THREE.Vector3(x, 0, -y);
 const yawTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
 const angLerp = (a, b, k) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; };
 
-export async function createStaff(scene, loader) {
+export async function createStaff(scene, loader, zoneAt = null) {
   const group = new THREE.Group(); group.name = 'staff';
   const loaded = await Promise.all(CAST.map((c) => loader.loadAsync(`${BASE}g0_staff_${c.id}.glb`).catch((e) => { console.warn('[staff]', c.id, e); return null; })));
   let walkClip = null;
@@ -42,7 +42,9 @@ export async function createStaff(scene, loader) {
     root.rotation.y = yawTo(pos, b2t(...c.look));
     root.traverse((o) => {
       if (!o.isMesh) return;
-      o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false; o.userData.kind = 'staff';
+      // perf (Kai: stutters): real bounds so the frustum culls them; the bind-pose sphere is grown to cover the idle/walk
+      o.geometry.computeBoundingSphere(); o.geometry.boundingSphere.radius = Math.max(o.geometry.boundingSphere.radius, 0.75);
+      o.frustumCulled = true; o.castShadow = false; o.receiveShadow = false; o.userData.kind = 'staff';
       const m = o.material; if (m) { m.roughness = 0.85; m.metalness = 0; if (m.map) m.map.anisotropy = 4; }
     });
     const mixer = new THREE.AnimationMixer(root);
@@ -66,7 +68,13 @@ export async function createStaff(scene, loader) {
   const camFlat = new THREE.Vector3(), dir = new THREE.Vector3();
   function update(dt, camera) {
     camFlat.set(camera.position.x, 0, camera.position.z);
+    const zid = zoneAt ? (zoneAt(camera.position)?.id || '') : '';
     for (const P of people) {
+      // only draw + animate someone when you're in (or right next to) their room: 4 x 50k skinned triangles drawn
+      // everywhere behind walls were the boutique/changing/treatment stutters (Kai 2026-12-04)
+      const vis = !P.c.seen || !zoneAt || P.c.seen.test(zid);
+      if (P.root.visible !== vis) P.root.visible = vis;
+      if (!vis) continue;
       let moving = false;
       if (P.pts) {
         const here = new THREE.Vector3(P.root.position.x, 0, P.root.position.z);
