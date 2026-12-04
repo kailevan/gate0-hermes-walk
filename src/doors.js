@@ -44,26 +44,39 @@ export function createDoors(nodes) {
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), sgn * Math.PI / 2);
   }
   const fwd = new THREE.Vector3(), to = new THREE.Vector3();
+  // When a door opens (Kai 2026-12-04: "doors should only open when they really should, not when you walk past"):
+  //  guided  only if the route about to be travelled goes through the doorway (ctx.ahead), or at a hold whose stop
+  //          says so (ctx.openAhead: the door straight ahead within 2.6 m), plus while standing in the doorway
+  //  free    only when close, looking at it AND walking toward it; then it stays open while you're near (hysteresis)
+  function wanted(d, camera, ctx) {
+    to.set(d.centre.x - camera.position.x, 0, d.centre.z - camera.position.z);
+    const dist = to.length(); if (dist > 1e-4) to.multiplyScalar(1 / dist);
+    const isOpen = Math.abs(d.cur - d.rest) > 5;
+    if (dist < 0.65) return true;                                   // in the doorway: never close on someone
+    if (ctx.mode === 'guided') {
+      for (const p of ctx.ahead || []) if (Math.hypot(p.x - d.centre.x, p.z - d.centre.z) < 0.7) return true;
+      if (ctx.openAhead && dist < 2.6 && fwd.dot(to) > 0.85) return true;
+      return isOpen && dist < 1.1 && ctx.moving;                     // just went through: close once clear
+    }
+    const v = ctx.vel, speed = v ? Math.hypot(v.x, v.z) : 0;
+    const toward = speed > 0.25 && (v.x * to.x + v.z * to.z) / speed > 0.55;
+    const reach = d.slide ? 1.35 : 1.2;
+    if (dist < reach && fwd.dot(to) > 0.6 && toward) return true;
+    return isOpen && dist < 1.5;
+  }
   return {
     doors,
     group: (() => { const g = new THREE.Group(); g.name = 'doors'; doors.forEach((d) => g.add(d.pivot)); return g; })(),
-    update(dt, camera) {
+    update(dt, camera, ctx = { mode: 'free' }) {
       camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
       for (const d of doors) {
         if (d.open == null) continue;
-        to.set(d.centre.x - camera.position.x, 0, d.centre.z - camera.position.z);
-        const dist = to.length(); to.normalize();
-        let want;
-        if (d.slide) want = dist < NEAR_SLIDE ? d.open : d.rest;
-        else {
-          const onSwingSide = -to.dot(d.side) > 0.2;        // standing in the room it swings into (leaving)
-          want = dist < NEAR && (fwd.dot(to) > FACING || onSwingSide) ? d.open : d.rest;
-        }
+        const want = wanted(d, camera, ctx) ? d.open : d.rest;
         d.cur += (want - d.cur) * (1 - Math.exp(-SPEED * 3 * dt));
         d.pivot.rotation.y = THREE.MathUtils.degToRad((d.cur - d.rest) * d.swing);
       }
     },
     // instant (stills, jumps)
-    settle(camera) { for (let i = 0; i < 60; i++) this.update(0.05, camera); },
+    settle(camera, ctx) { for (let i = 0; i < 60; i++) this.update(0.05, camera, ctx); },
   };
 }

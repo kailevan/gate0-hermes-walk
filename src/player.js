@@ -12,6 +12,7 @@ export function createPlayer({ camera, collision }) {
   const vel = new THREE.Vector3();
   const target = new THREE.Vector3();
   let yaw = 0, pitch = 0;
+  let blockers = null;           // (feet, radius) => pushes the capsule out of people (staff.js)
   const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 
   function apply() {
@@ -20,7 +21,8 @@ export function createPlayer({ camera, collision }) {
   }
 
   return {
-    feet,
+    feet, vel,
+    setBlockers(fn) { blockers = fn; },
     // take over from any camera pose (guided -> free keeps the exact pose)
     fromCamera() {
       feet.set(camera.position.x, camera.position.y - EYE, camera.position.z);
@@ -46,6 +48,7 @@ export function createPlayer({ camera, collision }) {
       for (let i = 0; i < n; i++) {
         feet.addScaledVector(vel, dt / n);
         collision.resolveCapsule(feet, RADIUS, HEIGHT, STEP);
+        if (blockers) { blockers(feet, RADIUS); collision.resolveCapsule(feet, RADIUS, HEIGHT, STEP); }
         const g = collision.groundAt(feet.x, feet.z, feet.y + STEP);
         if (g !== null) feet.y = g;
       }

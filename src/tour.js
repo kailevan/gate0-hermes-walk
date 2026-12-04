@@ -30,12 +30,17 @@ export function createTour({ camera, tourJson }) {
 
   const pointAt = (s, out) => curve.getPointAt(THREE.MathUtils.clamp(s / total, 0, 1), out);
 
+  // look direction while gliding (Kai 2026-12-04 "laggy"): the average of three points 2-4 m ahead, so small kinks
+  // in the planned path no longer swing the head; the result is damped again in update()
+  const tmpB = new THREE.Vector3();
   function tangentQ(s, dir) {
     pointAt(s, tmpP);
-    pointAt(THREE.MathUtils.clamp(s + dir * 1.5, 0, total), tmpA);
-    if (tmpA.distanceToSquared(tmpP) < 1e-6) return null;
-    const { yaw } = yawPitch(tmpP, tmpA);
-    return quatFrom(yaw, THREE.MathUtils.degToRad(-4));
+    tmpB.set(0, 0, 0);
+    for (const d of [2.0, 3.0, 4.0]) { pointAt(THREE.MathUtils.clamp(s + dir * d, 0, total), tmpA); tmpB.add(tmpA); }
+    tmpB.multiplyScalar(1 / 3);
+    if (tmpB.distanceToSquared(tmpP) < 0.04) return null;
+    const { yaw } = yawPitch(tmpP, tmpB);
+    return quatFrom(yaw, THREE.MathUtils.degToRad(-3));
   }
 
   function speedNow() {
@@ -72,6 +77,18 @@ export function createTour({ camera, tourJson }) {
     stops, total, get index() { return st.index; }, get s() { return st.s; },
     get moving() { return !!(st.move || st.fly); },
     goTo,
+    // points on the route the camera is about to travel (doors open only for a door the route goes through)
+    ahead(dist = 2.2, out = []) {
+      out.length = 0;
+      if (!st.move) return out;
+      const dir = st.move.dir, end = stops[st.move.to].s;
+      for (let d = 0; d <= dist; d += 0.25) {
+        const s2 = st.s + dir * d;
+        if ((dir > 0 && s2 > end + 0.01) || (dir < 0 && s2 < end - 0.01)) break;
+        out.push(pointAt(THREE.MathUtils.clamp(s2, 0, total), new THREE.Vector3()));
+      }
+      return out;
+    },
     next() { goTo((st.move ? st.move.to : st.index) + 1); },
     prev() { goTo((st.move ? st.move.to : st.index) - 1); },
     // enter guided from free roam: eased 1.5 s flight to the nearest stop, then continue from there
@@ -98,9 +115,9 @@ export function createTour({ camera, tourJson }) {
         st.s = THREE.MathUtils.clamp(m.f(k), 0, total);
         pointAt(st.s, camera.position);
         const tq = tangentQ(st.s, m.dir) || stops[m.to].q;
-        desired.copy(tq).slerp(stops[m.to].q, smooth(0.6, 1.0, k));
+        desired.copy(tq).slerp(stops[m.to].q, smooth(0.5, 0.97, k));
         desired.slerp(m.startQ, 1 - smooth(0.0, 0.3, k));                       // leave the last look gently
-        camera.quaternion.slerp(desired, 1 - Math.exp(-6 * dt));
+        camera.quaternion.slerp(desired, 1 - Math.exp(-3.2 * dt));
         if (k >= 1) { st.move = null; st.holdQ.copy(camera.quaternion); }
         return;
       }

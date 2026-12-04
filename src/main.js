@@ -27,7 +27,7 @@ import { createPlayer } from './player.js';
 import { createTour } from './tour.js';
 import { createCurtains } from './curtain.js';
 import { createDoors } from './doors.js';
-import { createZones, b2t } from './space.js';
+import { createZones, b2t, yawPitch, quatFrom } from './space.js';
 import { loadBaked } from './baked.js';
 import { mountLightPicker, takePose } from './lightpick.js';
 import { applyLooks } from './looks.js';             // redesign looks: mosaic floors, vitrines (see looks.js)          // Cycles lightmaps (bake agent); ?bake=0 = real-time light only
@@ -252,7 +252,7 @@ function createRoomCulling(group, zonesJson) {
 // ------------------------------------------------------------------------------------------------ input
 const keys = new Set();
 const look = { dx: 0, dy: 0 };
-let active = false, mode = Q.has('free') ? 'free' : 'guided', captionOn = true;   // Kai 2026-12-04: Alexandra's guided journey is the default again (?free = free walk; G toggles)
+let active = false, mode = Q.has('guided') ? 'guided' : 'free', captionOn = true;   // Kai 2026-12-04 (2): free walk in the hall while he talks; the guided journey starts inside the boutique
 const MOVE = { KeyW: 'f', KeyS: 'b', KeyA: 'l', KeyD: 'r' };
 
 canvas.addEventListener('click', () => { if (active && mode === 'free' && !document.pointerLockElement) canvas.requestPointerLock?.(); });
@@ -293,15 +293,18 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { if (MOVE[e.code]) keys.delete(MOVE[e.code]); if (e.key === 'Shift') keys.delete('run'); });
 
+// the guided journey only starts once you're inside the store (x > 0.3 m past the threshold, Blender frame)
+const insideStore = () => camera.position.x > 0.3;
 function setMode(m) {
   if (m === mode) return;
+  if (m === 'guided' && !insideStore()) { hint.textContent = 'Walk into the boutique to begin Alexandra\u2019s journey'; flashHint(); return; }
   mode = m;
   if (mode === 'free') { world.player.fromCamera(); }
   else { if (document.pointerLockElement) document.exitPointerLock(); world.tour.enterFrom(camera.position); keys.clear(); }
   modeEl.textContent = mode === 'free' ? 'Free walk' : 'Guided';
   hint.textContent = mode === 'free'
-    ? 'WASD to walk · click to look around · G for the guided walk'
-    : '→ next · ← back · 1–8 rooms · G to walk freely';
+    ? (insideStore() ? 'WASD to walk · → or G: Alexandra\u2019s journey' : 'WASD to walk · click to look around')
+    : '→ next · ← back · G to walk freely';
   flashHint();
 }
 let hintT = 0;
@@ -418,23 +421,27 @@ async function boot() {
     scene.add(sign);
   }
   const staff = Q.has('nostaff') ? null : await createStaff(scene, loader);
+  if (staff) player.setBlockers(staff.push);
   const cull = createRoomCulling(group, zonesJson);
   world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked, staff };
   const start = Number(Q.get('stop')) || 0;
+  // free-walk spawn: Gate K47 in the hall, looking out at the aircraft (the old first tour stop)
+  const spawn = () => { const p = b2t(-18.4, 0.6, 1.56), l = b2t(-33.0, 9.0, 1.6), { yaw, pitch } = yawPitch(p, l);
+    camera.position.copy(p); camera.quaternion.copy(quatFrom(yaw, pitch)); player.fromCamera(); };
   tour.goTo(start, { instant: true });
-  if (mode === 'free') player.fromCamera();
+  if (mode === 'free') spawn();
 
   // preload: compile, then render once from every stop behind the cover (no hitch mid-presentation)
   renderer.compile(scene, camera);
   for (let i = 0; i < tour.stops.length; i++) { tour.goTo(i, { instant: true }); render(); }
   tour.goTo(start, { instant: true });
-  if (mode === 'free') player.fromCamera();
+  if (mode === 'free') spawn();
   // the shop-window spots switch off inside the spa (vitrine_look.js): compile that light state too
   { const sp = []; scene.traverse((o) => { if (o.isSpotLight && o.visible) sp.push(o); });
     if (sp.length) { sp.forEach((l) => { l.visible = false; }); renderer.compile(scene, camera); sp.forEach((l) => { l.visible = true; }); } }
 
   window.G0 = { THREE, renderer, scene, camera, world, render, setMode, get mode() { return mode; },
-    goto: (i) => { tour.goTo(i, { instant: true }); if (mode === 'free') player.fromCamera(); doors.settle(camera); cull(zones.at(camera.position)?.id); render(); },
+    goto: (i) => { tour.goTo(i, { instant: true }); if (mode === 'free') player.fromCamera(); doors.settle(camera, { mode: 'guided', ahead: [], moving: false, openAhead: !!tour.stops[tour.index]?.opendoor }); cull(zones.at(camera.position)?.id); render(); },
     doorState: () => Object.fromEntries(doors.doors.map((d) => [d.id, +d.cur.toFixed(1)])),
     materials: () => matReport,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries,
@@ -521,44 +528,90 @@ function updateCalm(dt, zid) {
 // At the treatment stop, "next" first plays this (Kai 2026-12-04: "you go in, lie down and close your eyes briefly"):
 // lower onto t20_bed_1_n (head at the north wall), lie looking up past the feet, eyelids close, "Thirty minutes later",
 // eyes open, a breath, then sit back up to the stop pose. Plan frame -> three: (x, z, -y).
-const BED = { head: [14.645, 7.2], z: 0.98, look: [13.75, 5.2, 1.45] };   // head turned a little toward the therapist
+// Kai round 2: move like a person. Keyframes in the plan frame [x, y, eye z]; each segment eases in/out, positions
+// can bend through a "via" point, the head turns through an optional mid look, and walking adds a small step bob.
+// Bed t20_bed_1_n: x 14.24-15.06, y 5.63-7.57, top 0.75, head at the north wall; therapist stands at x 13.8 (west).
+const LIE_LOOK = [13.75, 5.2, 1.45];
+const MASSAGE_IN = [
+  { d: 2.8, p: [15.42, 6.5, 1.56], look: [14.6, 6.7, 0.95], bob: true },             // walk up to the bedside
+  { d: 1.4, p: [15.36, 6.62, 1.56], look: [16.9, 4.7, 1.35] },                        // turn round, back to the bed
+  { d: 1.6, p: [15.02, 6.62, 1.42], look: [16.9, 4.5, 1.05], via: [15.2, 6.62, 1.36] },  // sit down on the edge
+  { d: 1.1, p: [15.0, 6.62, 1.43], look: [16.5, 5.0, 0.62] },                         // a breath, glance down
+  { d: 3.0, p: [14.645, 7.2, 0.98], look: LIE_LOOK, via: [14.9, 6.85, 1.3], mid: [16.0, 5.6, 2.6] },  // lie back
+  { d: 0.9, p: [14.645, 7.22, 0.97], look: LIE_LOOK },                                // settle
+];
+const MASSAGE_OUT = [
+  { d: 2.6, p: [15.0, 6.62, 1.43], look: [16.9, 4.6, 1.1], via: [14.9, 6.85, 1.3], mid: [16.0, 5.6, 2.4] },  // sit up
+  { d: 1.4, p: [15.4, 6.6, 1.56], look: [16.8, 4.6, 1.4], via: [15.25, 6.6, 1.52] },  // stand
+];
 let cine = null, massageDone = false;
 const eyesEl = () => $('#eyes');
+const P3 = (a) => new THREE.Vector3(a[0], a[2], -a[1]);
+const qLook = (p, l) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(p, l, new THREE.Vector3(0, 1, 0)));
+function buildTrack(keys, p0, q0) {
+  const segs = []; let p = p0.clone(), q = q0.clone();
+  for (const k of keys) {
+    const p1 = P3(k.p), q1 = k.look ? qLook(p1, P3(k.look)) : q.clone();
+    const qm = k.mid ? qLook(k.via ? P3(k.via) : p.clone().lerp(p1, 0.5), P3(k.mid)) : null;
+    segs.push({ d: k.d, p0: p, p1, via: k.via ? P3(k.via) : null, q0: q, q1, qm, bob: !!k.bob });
+    p = p1; q = q1;
+  }
+  return segs;
+}
+function sampleTrack(segs, t, outP, outQ) {
+  let acc = 0;
+  for (const g of segs) {
+    if (t <= acc + g.d || g === segs[segs.length - 1]) {
+      const u = ease(Math.min(1, Math.max(0, (t - acc) / g.d)));
+      if (g.via) { const a = 1 - u; outP.set(0, 0, 0).addScaledVector(g.p0, a * a).addScaledVector(g.via, 2 * a * u).addScaledVector(g.p1, u * u); }
+      else outP.copy(g.p0).lerp(g.p1, u);
+      if (g.bob) outP.y += Math.sin(Math.min(1, (t - acc) / g.d) * Math.PI * 4.5) * 0.016 * Math.sin(Math.PI * Math.min(1, (t - acc) / g.d));
+      if (g.qm) { if (u < 0.5) outQ.copy(g.q0).slerp(g.qm, ease(u * 2)); else outQ.copy(g.qm).slerp(g.q1, ease((u - 0.5) * 2)); }
+      else outQ.copy(g.q0).slerp(g.q1, u);
+      return t >= acc + g.d;
+    }
+    acc += g.d;
+  }
+  return true;
+}
+const trackLen = (segs) => segs.reduce((a, g) => a + g.d, 0);
 function startMassage() {
-  const T = THREE, p0 = camera.position.clone(), q0 = camera.quaternion.clone();
-  const pLie = new T.Vector3(BED.head[0], BED.z, -BED.head[1]);
-  const m = new T.Matrix4().lookAt(pLie, new T.Vector3(BED.look[0], BED.look[2], -BED.look[1]), new T.Vector3(0, 1, 0));
-  const qLie = new T.Quaternion().setFromRotationMatrix(m);
-  const pMid = new T.Vector3(BED.head[0] - 0.55, 1.25, -(BED.head[1] - 0.6));   // step to the bedside, then lie down
-  cine = { t: 0, p0, q0, pLie, qLie, pMid, textSet: false };
+  const p0 = camera.position.clone(), q0 = camera.quaternion.clone();
+  const inn = buildTrack(MASSAGE_IN, p0, q0);
+  const last = inn[inn.length - 1];
+  const out = buildTrack(MASSAGE_OUT, last.p1, last.q1);
+  const st = world.tour.stops[world.tour.index];
+  out.push({ d: 2.6, p0: out[out.length - 1].p1, p1: p0.clone(), via: null, q0: out[out.length - 1].q1, q1: q0.clone(), qm: null, bob: true });   // walk back
+  cine = { t: 0, inn, out, tIn: trackLen(inn), tOut: trackLen(out), phase: 'in', pt: 0 };
   caption.classList.remove('on');
-  setTimeout(() => { if (cine) { setCaption({ label: 'The Terminal Reset', say: 'She lies down. Thirty minutes, timed to her boarding.' }); caption.classList.add('on'); } }, 400);
+  setTimeout(() => { if (cine) { setCaption({ label: 'The Terminal Reset', say: 'She sits on the edge of the table, then lies back. Thirty minutes, timed to her boarding.' }); caption.classList.add('on'); } }, 400);
 }
 const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (-15 + 6 * x));
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion();
 function runCine(dt) {
-  const c = cine; c.t += dt; const t = c.t, E = eyesEl(), txt = E.querySelector('.eyes-text');
-  // 0-4.2 s: bedside, then down onto the bed
-  if (t < 4.2) {
-    const a = ease(t / 4.2);
-    const p = a < 0.5 ? c.p0.clone().lerp(c.pMid, ease(a * 2)) : c.pMid.clone().lerp(c.pLie, ease((a - 0.5) * 2));
-    camera.position.copy(p); camera.quaternion.copy(c.q0).slerp(c.qLie, ease(Math.min(1, t / 3.6)));
-  } else if (t < 16.5) { camera.position.copy(c.pLie); camera.quaternion.copy(c.qLie); }
-  // eyelids: close 6.0-7.6, closed till 11.0 (text), open with one soft blink 11.0-13.0
-  let lid = 0;
-  if (t > 6 && t < 7.6) lid = ease((t - 6) / 1.6);
-  else if (t >= 7.6 && t < 11) lid = 1;
-  else if (t >= 11 && t < 13) { const u = (t - 11) / 2; lid = u < .45 ? 1 - ease(u / .45) * .7 : u < .6 ? .3 + ease((u - .45) / .15) * .6 : .9 * (1 - ease((u - .6) / .4)); }
-  E.style.setProperty('--c', lid.toFixed(3));
-  if (t > 8 && t < 10.3 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
-  if (t >= 10.3) txt.classList.remove('on');
-  if (t > 7.6 && t < 11) calmTarget = .88;                  // the big exhale happens with the eyes closed
-  if (t > 13.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
-    setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
-  // 16.5-20 s: sit up, back to the stop pose
-  if (t >= 16.5) {
-    const a = ease(Math.min(1, (t - 16.5) / 3.5));
-    camera.position.copy(c.pLie).lerp(c.p0, a); camera.quaternion.copy(c.qLie).slerp(c.q0, a);
-    if (a >= 1) { cine = null; massageDone = true; E.style.setProperty('--c', 0); roomId = null; }
+  const c = cine, E = eyesEl(), txt = E.querySelector('.eyes-text');
+  c.t += dt; c.pt += dt;
+  if (c.phase === 'in') {
+    sampleTrack(c.inn, c.pt, _p, _q); camera.position.copy(_p); camera.quaternion.copy(_q);
+    if (c.pt >= c.tIn) { c.phase = 'lie'; c.pt = 0; }
+  } else if (c.phase === 'lie') {
+    // lying: a slow breath in the eye height; eyelids close 1.6-3.0, closed until 6.0 (text), open with a soft blink
+    const last = c.inn[c.inn.length - 1];
+    camera.position.copy(last.p1); camera.position.y += Math.sin(c.pt * 1.2) * 0.004; camera.quaternion.copy(last.q1);
+    const t = c.pt; let lid = 0;
+    if (t > 1.6 && t < 3.0) lid = ease((t - 1.6) / 1.4);
+    else if (t >= 3.0 && t < 6.0) lid = 1;
+    else if (t >= 6.0 && t < 8.0) { const u = (t - 6) / 2; lid = u < .45 ? 1 - ease(u / .45) * .7 : u < .6 ? .3 + ease((u - .45) / .15) * .6 : .9 * (1 - ease((u - .6) / .4)); }
+    E.style.setProperty('--c', lid.toFixed(3));
+    if (t > 3.4 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
+    if (t >= 5.4) txt.classList.remove('on');
+    if (t > 3 && t < 6) calmTarget = .88;                     // the big exhale happens with the eyes closed
+    if (t > 8.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
+      setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
+    if (t >= 10.5) { c.phase = 'out'; c.pt = 0; }
+  } else {
+    sampleTrack(c.out, c.pt, _p, _q); camera.position.copy(_p); camera.quaternion.copy(_q);
+    if (c.pt >= c.tOut) { cine = null; massageDone = true; E.style.setProperty('--c', 0); roomId = null; }
   }
 }
 
@@ -570,6 +623,8 @@ function render() {
 
 // ------------------------------------------------------------------------------------------------ loop
 let last = performance.now(), t = 0, roomId = null, capT = 0, backLift = 1;
+const doorAhead = [];
+let offered = false;
 const fpsEl = Q.has('debug') ? $('#debug') : null;
 if (fpsEl) fpsEl.hidden = false;
 let fpsAcc = 0, fpsN = 0;
@@ -594,9 +649,12 @@ function loop(now) {
   look.dx = 0; look.dy = 0;
   if (world) {
     world.curtain.update(t, dt, camera);
-    world.doors.update(dt, camera);
+    { const tr = world.tour, st = tr.stops[tr.index];
+      world.doors.update(dt, camera, mode === 'guided'
+        ? { mode, ahead: tr.ahead(2.2, doorAhead), moving: tr.moving, openAhead: !tr.moving && !cine && !!st?.opendoor }
+        : { mode, vel: world.player.vel }); }
     if (!Q.has('nofids')) world.fids.update(now);
-    world.staff?.update(dt);
+    world.staff?.update(dt, camera);
     world.lighting.update(camera.position, dt);
     // back-wing lift (Kai 2026-12-04 "improve lighting in the back"): the live look has no room lamps (perf), so the
     // small back rooms read dim under the lounge-captured fill. Ease the exposure up there instead (free on the M1).
@@ -622,6 +680,7 @@ function loop(now) {
       setTimeout(() => { if (roomId === zz.id) { setCaption(zz); caption.classList.add('on'); } }, 350);
     }
     updateJourney();
+    if (mode === 'free' && !offered && insideStore()) { offered = true; hint.textContent = '→ Begin Alexandra\u2019s journey'; flashHint(); }
     updateCalm(dt, world.zones.at(camera.position)?.id || '');
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();
