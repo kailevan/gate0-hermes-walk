@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createStaff } from './staff.js';
+import { takePorcelain } from './porcelain.js';   // tea porcelain: gold rims + mosaic band, cups in the lounge
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -337,7 +338,9 @@ async function boot() {
   const fids = attachFids(gb.scene, { renderer });
   stepEl.textContent = 'Loading the light';
   const baked = await loadBaked({ loader, gbScene: gb.scene, mats, Q });   // removes the baked objects' graybox twins
+  const porcelain = Q.has('noporcelain') ? null : takePorcelain(THREE, gb.scene);   // takes the tea bar's teaware out before the merge
   const { group, curtains, doorMeshes } = mergeStatic(gb.scene);
+  if (porcelain) for (const m of porcelain.meshes) group.add(m);
   if (baked) for (const m of baked.meshes) group.add(m);
   const matReport = mats.report();
   scene.add(group);
