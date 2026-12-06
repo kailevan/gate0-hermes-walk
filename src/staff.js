@@ -19,7 +19,7 @@ const CAST = [
   { id: 'reception_f', h: 1.64, p: [3.55, 0.05], look: [0.9, -0.6], seen: /^(reception|concourse|lounge|changing)/ },                       // behind the oval desk
   { id: 'therapist_m', h: 1.80, p: [13.8, -1.6], look: [7.1, 0.0],                             // lounge, south aisle
     patrol: [[9.0, -1.6], [11.4, -1.65], [13.8, -1.6]], pause: [3.5, 6], seen: /^(lounge|reception|changing|treatment|tea)/ },                    // (guided uses the north side)
-  { id: 'therapist_f', h: 1.68, p: [13.82, 6.75], look: [14.65, 6.75], seen: /^(treatment20_n|lounge)/ },                    // beside Alexandra's bed
+  { id: 'therapist_f', h: 1.68, p: [13.84, 6.05], look: [14.65, 6.3], seen: /^(treatment20_n|lounge)/ },                    // beside Alexandra's bed   // Kai 2026-12-07: clear of the stool (13.81, 6.89)
   { id: 'tea_host_f', h: 1.66, p: [19.5, -0.6], look: [18.8, -0.6],                           // tea bar, counter side
     patrol: [[19.5, -0.7], [19.5, 1.35]], pause: [4, 7], seen: /^(tea|lounge|quiet)/ },
 ];
@@ -122,5 +122,8 @@ export async function createStaff(scene, loader, zoneAt = null) {
   }
   // face(id, 'camera' | [x, y] plan point | null = back to their default look)
   function face(id, target) { const P = people.find((q) => q.c.id === id); if (P) P.face = target; }
-  return { group, update, push, people, face };
+  // move(id, [x, y] plan point | null = back to the cast spot): a standing person changes place (done out of sight)
+  function move(id, p) { const P = people.find((q) => q.c.id === id); if (!P) return; const t = b2t(...(p || P.c.p));
+    P.root.position.x = t.x; P.root.position.z = t.z; }
+  return { group, update, push, people, face, move };
 }

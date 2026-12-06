@@ -304,7 +304,7 @@ addEventListener('keydown', (e) => {
     if (next && !world.tour.moving && world.tour.stops[world.tour.index]?.id === 'treatment' && !massageDone) { startMassage(); return; }
     if (next) world.tour.next();
     else if (prev) world.tour.prev();
-    else if (c === 'Home') { world.tour.goTo(0); massageDone = false; calmFree = .08; }
+    else if (c === 'Home') { world.tour.goTo(0); massageDone = false; calmFree = .08; therapistAway = false; world.staff?.move('therapist_f', null); }
     else { const i = world.tour.stops.findIndex((s) => s.key === num); if (i >= 0) world.tour.goTo(i); }
   }
 });
@@ -583,7 +583,7 @@ const LINES = {
   reception: { who: 'Receptionist', lines: [
     [0.6, 'Bonjour Alexandra, welcome to L\u2019Escale Herm\u00e8s. We\u2019re so happy to see you.', ['Welcomed']],
     [4.8, 'We have your flight: Singapore, boarding in forty-five minutes.', ['Recognised']],
-    [8.8, 'Your Terminal Reset is ready. Your therapist is waiting for you.', ['Looked after']],
+    [8.8, 'You can freshen up in the changing room, then your treatment is ready.', ['Looked after']],
     [12.6, 'We\u2019ll keep an eye on the time, so you can relax and still board on time.', ['Safe', 'Stress released']]] },
   treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra. I\u2019m Awa, I\u2019ll be looking after you.', ['At ease']], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
   checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?', ['Listened to']], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.', ['Pampered']],
@@ -644,7 +644,7 @@ const MASSAGE_OUT = [
   { d: 2.6, p: [15.0, 6.62, 1.43], look: [16.9, 4.6, 1.1], via: [14.9, 6.85, 1.3], mid: [16.0, 5.6, 2.4] },  // sit up
   { d: 1.4, p: [15.4, 6.6, 1.56], look: [16.8, 4.6, 1.4], via: [15.25, 6.6, 1.52] },  // stand
 ];
-let cine = null, massageDone = false;
+let cine = null, massageDone = false, therapistAway = false;
 const eyesEl = () => $('#eyes');
 const P3 = (a) => new THREE.Vector3(a[0], a[2], -a[1]);
 const qLook = (p, l) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(p, l, new THREE.Vector3(0, 1, 0)));
@@ -708,6 +708,9 @@ function runCine(dt) {
     if (t > 3.4 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
     if (t >= 5.4) txt.classList.remove('on');
     if (t > 3 && t < 6) calmTarget = .88;                     // the big exhale happens with the eyes closed
+    // Kai 2026-12-07 ("she looks creepy when we wake up"): while the eyes are shut Awa goes to the sink at the back
+    // wall, behind the head end, and works there with her back turned, out of sight when Alexandra wakes and leaves
+    if (t > 3.3 && !therapistAway) { therapistAway = true; world.staff?.move('therapist_f', [13.78, 7.98]); }
     if (t > 7.6 && !c.toast) { c.toast = true; notify(['Relaxed', 'Light']); }   // eyes open
     if (t > 8.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
       setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
@@ -829,7 +832,7 @@ function loop(now) {
     updateSay(dt);
     if (world.staff) {   // Kai round 6: Awa greets you, then turns away to prepare the oils while you sit, lie and wake
       const st = world.tour.stops[world.tour.index];
-      world.staff.face('therapist_f', cine?.kind === 'massage' ? [13.4, 9.8] : (st?.id === 'treatment' && !world.tour.moving ? 'camera' : null));
+      world.staff.face('therapist_f', therapistAway ? [13.78, 9.2] : cine?.kind === 'massage' ? [14.65, 7.2] : (st?.id === 'treatment' && !world.tour.moving ? 'camera' : null));
     }
     if (hintT > 0 && (hintT -= dt) <= 0) hint.classList.remove('on');
     render();

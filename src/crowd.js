@@ -11,6 +11,36 @@
 //   const crowd = await createCrowd(scene, loader, zoneAt);   crowd.update(dt, camera) every frame;  ?nocrowd = off
 import * as THREE from 'three';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// Carry-on (Kai 2026-12-07: "the npcs have no luggage at all"): the sourced suitcases are 125k+ tris each, so a light
+// scripted hard-shell instead: shell 0.36 x 0.55 x 0.23 m with two ribs, telescopic handle, two wheels; one draw per
+// case (vertex colours). Local frame: wheels' axle at the origin, body up +y, handle side at -z.
+const SHELLS = [0x1c1e22, 0x22304a, 0x9aa0a6, 0x5a1f24, 0x2f3b33, 0xc9c2b4];
+function rbox(w, h, d, r) {      // rounded box (corners rounded in plan, bevelled top/bottom), centred
+  const sh = new THREE.Shape(), x = w / 2 - r, z = d / 2 - r;
+  sh.moveTo(-x, -d / 2); sh.lineTo(x, -d / 2); sh.quadraticCurveTo(w / 2, -d / 2, w / 2, -z); sh.lineTo(w / 2, z);
+  sh.quadraticCurveTo(w / 2, d / 2, x, d / 2); sh.lineTo(-x, d / 2); sh.quadraticCurveTo(-w / 2, d / 2, -w / 2, z);
+  sh.lineTo(-w / 2, -z); sh.quadraticCurveTo(-w / 2, -d / 2, -x, -d / 2);
+  const b = Math.min(r * 0.6, h * 0.2);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: h - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b * 0.8, bevelSegments: 2, curveSegments: 4 });
+  g.rotateX(-Math.PI / 2); g.translate(0, -(h - 2 * b) / 2, 0); return g;
+}
+function suitcaseGeo(hex, handleUp) {
+  const col = new THREE.Color(hex), dark = new THREE.Color(0x141414), alu = new THREE.Color(0x8c8f93);
+  const paint = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k); return g; };
+  const parts = [];
+  parts.push(paint(rbox(0.36, 0.55, 0.23, 0.035).translate(0, 0.045 + 0.275, 0.095), col));
+  for (const x of [-0.09, 0.09]) parts.push(paint(rbox(0.03, 0.5, 0.012, 0.005).translate(x, 0.32, 0.214), col.clone().multiplyScalar(0.82)));
+  for (const x of [-0.12, 0.12]) parts.push(paint(new THREE.CylinderGeometry(0.035, 0.035, 0.028, 14).rotateZ(Math.PI / 2).translate(x, 0.035, -0.005), dark));
+  const top = 0.6 + handleUp;
+  for (const x of [-0.11, 0.11]) parts.push(paint(new THREE.CylinderGeometry(0.009, 0.009, top - 0.55, 8).translate(x, (0.55 + top) / 2, -0.012), alu));
+  parts.push(paint(rbox(0.26, 0.028, 0.03, 0.01).translate(0, top, -0.012), dark));
+  return mergeGeometries(parts, false);
+}
+const CASE_MAT = new THREE.MeshStandardMaterial({ name: 'M_carryon', vertexColors: true, roughness: 0.38, metalness: 0.05 });
 
 const BASE = new URL('../assets/crowd/', import.meta.url).href;
 const Y_END = 40, X0 = -6.6, X1 = -1.9;
@@ -121,15 +151,42 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       const lift = -box.min.y * s;
       const dir = rnd() < 0.5 ? 1 : -1;
       const lane = X0 + 0.3 + rnd() * (X1 - X0 - 0.6);
-      const P = { root, mixer, act, speed, dir, lane, x: lane, y: (rnd() * 2 - 1) * Y_END, lift, yaw: 0, body: c.body };
+      const P = { root, mixer, act, speed, dir, lane, x: lane, y: (rnd() * 2 - 1) * Y_END, lift, yaw: 0, body: c.body, h: c.h };
       group.add(root);
+      // most travellers pull a carry-on behind them (tilted, wheels on the floor), a few push a spinner beside them
+      if (rnd() < 0.85) {
+        const trail = c.jog || rnd() < 0.65;
+        const mesh = new THREE.Mesh(suitcaseGeo(SHELLS[Math.floor(rnd() * SHELLS.length)], trail ? 0.42 : 0.33), CASE_MAT);
+        mesh.name = 'carryon';
+        group.add(mesh); P.bag = { mesh, trail, side: rnd() < 0.7 ? 1 : -1 };
+      }
       people.push(P);
     }
   }
   console.info('[crowd]', people.length, 'walkers', JSON.stringify(Object.fromEntries([...speedCache].map(([k, v]) => [k, +v.toFixed(2)]))));
   scene.add(group);
 
-  const place = (P) => { P.root.position.set(P.x, P.lift, -P.y); P.root.rotation.y = P.yaw; };
+  const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _w = new THREE.Vector3(), _hnd = new THREE.Vector3(), _u = new THREE.Vector3(), _z = new THREE.Vector3(), _x = new THREE.Vector3(), _m = new THREE.Matrix4();
+  const place = (P) => {
+    P.root.position.set(P.x, P.lift, -P.y); P.root.rotation.y = P.yaw;
+    const B = P.bag; if (!B) return;
+    // walker frame (three): forward f, side r (their hand side); the handle sits where the hand hangs (~0.44 x height)
+    _f.set(Math.sin(P.yaw), 0, Math.cos(P.yaw)); _r.set(_f.z, 0, -_f.x).multiplyScalar(B.side);
+    const hy = 0.44 * P.h;
+    if (B.trail) {   // pulled: wheels ~0.6 m behind the hand, the case leaning up to the hand
+      _hnd.set(P.x, hy, -P.y).addScaledVector(_r, 0.24).addScaledVector(_f, -0.06);
+      _w.set(P.x, 0, -P.y).addScaledVector(_r, 0.28).addScaledVector(_f, -0.62);
+    } else {         // spinner: upright beside, a little ahead
+      _w.set(P.x, 0, -P.y).addScaledVector(_r, 0.36).addScaledVector(_f, 0.12);
+      _hnd.copy(_w).setY(hy + 0.1).addScaledVector(_f, 0.0001);
+    }
+    _u.subVectors(_hnd, _w).normalize();                     // case up axis
+    _z.copy(_f).multiplyScalar(-1);                           // shell face away from the walker (handle side toward them)
+    _z.addScaledVector(_u, -_z.dot(_u)).normalize();
+    _x.crossVectors(_u, _z);
+    _m.makeBasis(_x, _u, _z).setPosition(_w);
+    B.mesh.matrixAutoUpdate = false; B.mesh.matrix.copy(_m); B.mesh.matrixWorldNeedsUpdate = true;
+  };
   for (const P of people) { P.yaw = P.dir > 0 ? Math.PI : 0; place(P); }
 
   function update(dt, camera) {
