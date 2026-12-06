@@ -546,7 +546,7 @@ function updateJourney() {
 // Alexandra's calm, 0..1 (Kai 2026-12-04): stressed at the gate, refreshed back at the gate. Guided: per stop (the big
 // jump happens during the massage); free walk: by the room you're in, never going back down.
 const CALM_STOP = { gate: .08, departures: .1, storefront: .14, reception: .24, changing: .38, lounge: .5, treatment: .58, quiet: .9, hammam: .92,
-  sauna: .93, porcelain: .93, tea: .93, teatime: .96, checkout: .97, out: 1 };
+  sauna: .93, porcelain: .89, tea: .93, teatime: .96, checkout: .97, out: 1 };
 const CALM_ROOM = [[/^concourse/, .14], [/^reception/, .24], [/^changing/, .38], [/^lounge/, .5], [/^treatment/, .6], [/^(quiet|hammam|sauna|shower)/, .9], [/^tea/, .96]];
 const CALM_WORDS = [[.2, 'Stressed'], [.36, 'Tense'], [.55, 'Settling'], [.75, 'Calm'], [.94, 'Relaxed'], [2, 'Refreshed']];
 let calmEl = null, calmShown = 0, calmTarget = 0.08, calmFree = 0.08, calmWord = '';
