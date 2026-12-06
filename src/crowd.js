@@ -44,8 +44,19 @@ const CASE_MAT = new THREE.MeshStandardMaterial({ name: 'M_carryon', vertexColor
 
 const BASE = new URL('../assets/crowd/', import.meta.url).href;
 const Y_END = 40, X0 = -6.6, X1 = -1.9;
-const STATIC = [[-5.6, -23.5], [-3.2, 25.0], [-0.85, 12.9]];      // standing scans on the walkway (dress.glb)
+const STATIC = [[-5.6, -23.5], [-3.2, 25.0], [-0.85, 12.9], [-2.05, -6.6], [-2.05, 6.15]];      // standing scans + standers on the walkway
 const SEEN = /^(concourse|apron|reception|lounge)/;
+// Standing travellers with their case on the floor beside them (Kai 2026-12-07), idle animations; clear of the guided
+// route (in: y -5.5..-1.5, out: y 1..3) and of the walking lanes. [x, y, face x, face y, body, idle clip, case side]
+const STANDERS = [
+  [-14.5, -3.4, -15.3, -2.8, 'rocketbox', 'Idle', 1], [-15.3, -2.8, -14.5, -3.4, 'sophia', 0, -1],   // a pair talking at the gate
+  [-13.6, -7.8, -22.0, -7.0, 'eric', 0, 1],                 // watching the planes
+  [-10.21, -7.69, -8.6, -5.6, 'nathan', 0, -1],                // checking the departures board
+  [-2.05, -6.6, 0.6, -6.6, 'rocketbox', 'Idle2', -1],       // at the Hermès window (south)
+  [-2.05, 6.15, 0.6, 6.0, 'sophia', 0, 1],                   // at the Hermès window (north)
+  [-7.4, 8.6, -7.0, 9.4, 'rocketbox', 'Idle3', -1], [-7.0, 9.4, -7.4, 8.6, 'eric', 0, 1],         // a pair further up the hall
+  [-7.39, -12.73, -3.0, -12.0, 'rocketbox', 'Idle', 1],
+];
 // body, height, speed m/s, clip ('walk' | 'jog'), count
 const CAST = [
   { body: 'nathan', h: 1.80, n: 3 }, { body: 'eric', h: 1.82, n: 3 }, { body: 'sophia', h: 1.68, n: 3 },
@@ -154,7 +165,7 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       const P = { root, mixer, act, speed, dir, lane, x: lane, y: (rnd() * 2 - 1) * Y_END, lift, yaw: 0, body: c.body, h: c.h };
       group.add(root);
       // most travellers pull a carry-on behind them (tilted, wheels on the floor), a few push a spinner beside them
-      if (rnd() < 0.85) {
+      if (false) {   // Kai 2026-12-07: a case beside a walker who isn't holding it reads wrong; luggage stays with the standers
         const trail = c.jog || rnd() < 0.65;
         const mesh = new THREE.Mesh(suitcaseGeo(SHELLS[Math.floor(rnd() * SHELLS.length)], trail ? 0.42 : 0.33), CASE_MAT);
         mesh.name = 'carryon';
@@ -163,6 +174,30 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       people.push(P);
     }
   }
+  // standers: idle clips (Sophia's own idle is renamed onto Nathan / Eric like the walk)
+  const sIdle = sophia?.animations[0];
+  const idleOf = (body, name) => body === 'rocketbox' ? rocket?.animations.find((a) => a.name === name)
+    : body === 'sophia' ? sIdle : (sIdle && src[body] ? retarget(sIdle, sophia.scene, src[body].root) : null);
+  const standers = [];
+  for (const [x, y, fx, fy, body, clipName, side] of STANDERS) {
+    const S = src[body], clip = S && idleOf(body, clipName); if (!clip) continue;
+    const root = skClone(S.root), mixer = new THREE.AnimationMixer(root), act = mixer.clipAction(clip);
+    act.play(); act.time = rnd() * clip.duration; mixer.update(0); root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root, true), h = body === 'sophia' ? 1.68 : 1.79;
+    const s = (h * (0.97 + rnd() * 0.06)) / Math.max(1e-3, box.max.y - box.min.y);
+    root.scale.setScalar(s);
+    const yaw = Math.atan2(fx - x, -(fy - y));
+    root.position.set(x, -box.min.y * s, -y); root.rotation.y = yaw;
+    group.add(root);
+    // their case: upright on its wheels beside them, handle side toward them, handle up on some
+    const mesh = new THREE.Mesh(suitcaseGeo(SHELLS[Math.floor(rnd() * SHELLS.length)], rnd() < 0.5 ? 0.33 : -0.04), CASE_MAT);
+    const f = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), r = new THREE.Vector3(f.z, 0, -f.x).multiplyScalar(side);
+    mesh.position.set(x, 0, -y).addScaledVector(r, 0.42).addScaledVector(f, 0.05);
+    mesh.rotation.y = yaw + side * Math.PI / 2 + (rnd() - 0.5) * 0.5;
+    group.add(mesh);
+    standers.push({ root, mixer });
+  }
+  console.info('[crowd]', standers.length, 'standing');
   console.info('[crowd]', people.length, 'walkers', JSON.stringify(Object.fromEntries([...speedCache].map(([k, v]) => [k, +v.toFixed(2)]))));
   scene.add(group);
 
@@ -219,6 +254,7 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       P.act.timeScale = (Math.hypot(vx, vy) / P.speed) * (P.baseTS ??= P.act.timeScale);
       P.mixer.update(dt);
     }
+    for (const T of standers) T.mixer.update(dt);
   }
-  return { group, update, people };
+  return { group, update, people: people.concat(standers) };
 }
