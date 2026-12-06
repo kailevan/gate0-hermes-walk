@@ -445,9 +445,31 @@ async function boot() {
   for (let i = 0; i < tour.stops.length; i++) { tour.goTo(i, { instant: true }); render(); }
   tour.goTo(start, { instant: true });
   if (mode === 'free') spawn();
-  // the shop-window spots switch off inside the spa (vitrine_look.js): compile that light state too
-  { const sp = []; scene.traverse((o) => { if (o.isSpotLight && o.visible) sp.push(o); });
-    if (sp.length) { sp.forEach((l) => { l.visible = false; }); renderer.compile(scene, camera); sp.forEach((l) => { l.visible = true; }); } }
+  // GPU warm-up (Kai 2026-12-06: "the freeze after reception, turning to the changing room"): measured 683 ms on the
+  // first frame leaving the desk + 100 ms entering the lounge. compile() only links the GL programs; Metal (ANGLE)
+  // builds each pipeline on its FIRST DRAW, and the stop renders above never drew what lies between the stops (the
+  // changing room left the tour in round 7) nor the staff hidden by room. So: draw EVERYTHING once, frustum culling
+  // off, staff and culled rooms shown, in both light states (shop-window spots on in the hall, off in the spa).
+  {
+    const sp = []; scene.traverse((o) => { if (o.isSpotLight && o.visible) sp.push(o); });
+    const restore = [];
+    scene.traverse((o) => {
+      if (o.isMesh || o.isSkinnedMesh || o.isPoints || o.isLine) { restore.push([o, 'frustumCulled', o.frustumCulled]); o.frustumCulled = false; }
+      if (!o.visible && !o.isLight) { restore.push([o, 'visible', false]); o.visible = true; }
+    });
+    staff?.update(0.016, camera);   // poses the skinned figures once
+    staff?.people.forEach((P) => { if (!P.root.visible) { restore.push([P.root, 'visible', false]); P.root.visible = true; } });
+    for (const lit of [true, false]) {
+      sp.forEach((l) => { l.visible = lit; });
+      renderer.compile(scene, camera);
+      for (const p of [b2t(-6, 0, 1.56), b2t(5, 3, 1.56)]) { camera.position.copy(p); render(); }
+    }
+    sp.forEach((l) => { l.visible = true; });
+    for (const [o, k, v] of restore) o[k] = v;
+    renderer.getContext().finish?.();
+    tour.goTo(start, { instant: true });
+    if (mode === 'free') spawn();
+  }
 
   window.G0 = { THREE, renderer, scene, camera, world, render, setMode, get mode() { return mode; },
     goto: (i) => { tour.goTo(i, { instant: true }); if (mode === 'free') player.fromCamera(); doors.settle(camera, { mode: 'guided', ahead: [], moving: false, openAhead: !!tour.stops[tour.index]?.opendoor }); cull(zones.at(camera.position)?.id); render(); },
@@ -540,13 +562,35 @@ function updateCalm(dt, zid) {
 
 // ------------------------------------------------------------------------------------------------ spoken lines
 // The receptionist talks when Alexandra stands at the desk (arriving, and paying on the way out). Subtitle only.
+// A line can carry notifications (Kai 2026-12-06): small toasts under the relaxation bar naming what the moment gives
+// her ("+ Recognition"). She booked the Terminal Reset before the trip (Canva): reception welcomes her by name, already
+// knows her flight, has the massage ready and takes the time off her hands.
 const LINES = {
-  reception: { who: 'Receptionist', lines: [[0.6, 'Bonjour, welcome to L\u2019Escale Herm\u00e8s.'], [3.8, 'May I see your boarding pass? \u2026 Singapore, boarding in forty-five minutes.'],
-    [8.0, 'Then I\u2019d suggest the Terminal Reset: a thirty-minute massage. We\u2019ll have you at your gate in time.']] },
-  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour, Madame. I\u2019m Awa, I\u2019ll be looking after you.'], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
+  reception: { who: 'Receptionist', lines: [
+    [0.6, 'Bonjour Alexandra, welcome to L\u2019Escale Herm\u00e8s. We\u2019re so happy to see you.'],
+    [4.8, 'We have your flight: Singapore, boarding in forty-five minutes.', ['Recognition']],
+    [8.8, 'Your Terminal Reset is ready. Your therapist is waiting for you.'],
+    [12.6, 'We\u2019ll keep an eye on the time, so you can relax and still board on time.', ['Safety', 'Stress release']]] },
+  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra. I\u2019m Awa, I\u2019ll be looking after you.'], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
   checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?'], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.'],
-    [7.6, 'That\u2019s 355 euros. Bon voyage, Madame.']] },
+    [7.6, 'That\u2019s 355 euros. Bon voyage, Alexandra.']] },
+  // stops without words, only a notification
+  sauna: { lines: [[1.4, null, ['Warmth']]] },
+  out: { lines: [[1.2, null, ['On time']]] },
 };
+// notifications: stack under the relaxation bar, fade after ~3.4 s; the bar glows once with each one
+let toastEl = null;
+function notify(words) {
+  if (!toastEl) toastEl = $('#toasts');
+  words.forEach((w, k) => setTimeout(() => {
+    const el = document.createElement('div'); el.className = 'toast';
+    el.innerHTML = `<b>+</b><span>${esc(w)}</span>`;
+    toastEl.appendChild(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+    if (calmEl) { calmEl.classList.remove('pulse'); void calmEl.offsetWidth; calmEl.classList.add('pulse'); }
+    setTimeout(() => { el.classList.remove('on'); el.classList.add('out'); setTimeout(() => el.remove(), 700); }, 3400);
+  }, k * 650));
+}
 let sayEl = null, sayStop = null, sayT = 0, sayIdx = -1;
 function updateSay(dt) {
   if (!sayEl) sayEl = $('#say');
@@ -558,10 +602,11 @@ function updateSay(dt) {
   const L = LINES[here].lines; let i = -1; L.forEach(([t0], k) => { if (sayT >= t0) i = k; });
   if (i !== sayIdx) {
     sayIdx = i; sayEl.classList.remove('on');
-    if (i >= 0) setTimeout(() => { if (sayStop === here && sayIdx === i) {
+    if (i >= 0 && L[i][1]) setTimeout(() => { if (sayStop === here && sayIdx === i) {
       sayEl.querySelector('.say-who').textContent = LINES[here].who; sayEl.querySelector('.say-line').textContent = L[i][1]; sayEl.classList.add('on'); } }, 300);
+    if (i >= 0 && L[i][2]) setTimeout(() => { if (sayStop === here && sayIdx === i) notify(L[i][2]); }, 1400);
   }
-  if (i === L.length - 1 && sayT > L[i][0] + 5) sayEl.classList.remove('on');
+  if (i === L.length - 1 && sayT > L[i][0] + 6) sayEl.classList.remove('on');
 }
 
 // ------------------------------------------------------------------------------------------------ the massage
@@ -648,6 +693,7 @@ function runCine(dt) {
     if (t > 3.4 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
     if (t >= 5.4) txt.classList.remove('on');
     if (t > 3 && t < 6) calmTarget = .88;                     // the big exhale happens with the eyes closed
+    if (t > 7.6 && !c.toast) { c.toast = true; notify(['Relaxation']); }   // eyes open
     if (t > 8.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
       setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
     if (t >= 10.5) { c.phase = 'out'; c.pt = 0; }

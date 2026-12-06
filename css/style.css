@@ -115,6 +115,19 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 .calm-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 252, 247, .2); position: relative; overflow: hidden; }
 .calm-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; width: calc(var(--v, 0) * 100%); background: var(--col, #c8432f); box-shadow: 0 0 10px var(--col, #c8432f); }   /* red = stressed -> amber -> green = relaxed (Kai round 5) */
 
+/* notifications under the relaxation bar (Kai 2026-12-06): "+ Recognition", "+ Safety", ... */
+#toasts { position: fixed; left: 50%; top: 116px; transform: translateX(-50%); z-index: 5; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.toast { display: flex; align-items: center; gap: 9px; padding: 9px 15px 9px 12px; border-radius: 3px;
+  background: rgba(24, 21, 18, .42); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: rgba(255, 252, 247, .95);
+  opacity: 0; transform: translateY(-8px); transition: opacity .55s ease, transform .55s cubic-bezier(.2, .7, .2, 1); }
+.toast b { font: italic 440 17px/10px var(--serif); color: #9fd27e; text-transform: none; letter-spacing: 0; }
+.toast.on { opacity: 1; transform: translateY(0); }
+.toast.out { opacity: 0; transform: translateY(-4px); }
+#calm.pulse .calm-bar i { animation: calmpulse 1.2s ease; }
+@keyframes calmpulse { 30% { box-shadow: 0 0 18px 2px var(--col, #c8432f); filter: brightness(1.25); } }
+
 /* spoken lines (the receptionist) */
 #say { position: fixed; left: 50%; bottom: 46px; transform: translate(-50%, 6px); z-index: 5; margin: 0; pointer-events: none;
   max-width: min(640px, calc(100vw - 48px)); text-align: center; opacity: 0; transition: opacity .6s ease, transform .6s ease; }
