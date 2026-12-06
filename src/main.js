@@ -9,7 +9,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createStaff } from './staff.js';
-import { takePorcelain } from './porcelain.js';   // tea porcelain: gold rims + mosaic band, cups in the lounge
+import { takePorcelain } from './porcelain.js';
+import { createCrowd } from './crowd.js';           // travellers walking the hall   // tea porcelain: gold rims + mosaic band, cups in the lounge
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -244,7 +245,9 @@ function createRoomCulling(group, zonesJson) {
   // facing INTO the store (+x, within ~60 deg) the hall + aircraft are behind you: skip them. From the lounge the
   // apron/aircraft are never visible (the reception portal only shows the hall).
   return (zoneId, fwdX = 0) => {
-    if (!zoneId || Q.has('nocull')) return;
+    // Kai 2026-12-06: re-showing culled rooms cost 100-200 ms hitches entering the lounge; with nothing culled the
+    // full tour measured a steady 60 fps on the M1, so culling is OFF by default now (?cull = on)
+    if (!zoneId || !Q.has('cull')) return;
     // (direction-aware hiding removed 2026-12-04: switching the huge hall back on mid-walk cost a 100-160 ms freeze
     // leaving reception, worse than drawing it; the lounge still never draws the apron/aircraft)
     const intoStore = false;
@@ -252,6 +255,9 @@ function createRoomCulling(group, zonesJson) {
     if (key === last) return;
     last = key;
     const v = vis[zoneId]; if (!v) return;
+    // Kai 2026-12-06: switching the whole hall back ON when she re-entered the lounge (from treatment / tea bar) cost a
+    // 130-200 ms hitch; with it always drawn the full tour holds 60 fps (measured), so the hall is never hidden now.
+    // ?cullhall = old behaviour
     const hallHidden = !v.has('concourse') || intoStore;
     const apronHidden = hallHidden;   // (the lounge DOES see the apron: through the portal, across the hall, out of the far glazing)
     for (const m of group.children) { const r = m.userData.room;
@@ -434,8 +440,9 @@ async function boot() {
   }
   const staff = Q.has('nostaff') ? null : await createStaff(scene, loader, (p) => zones.at(p));
   if (staff) player.setBlockers(staff.push);
+  const crowd = Q.has('nocrowd') ? null : await createCrowd(scene, loader, (p) => zones.at(p));
   const cull = createRoomCulling(group, zonesJson);
-  world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked, staff };
+  world = { tour, player, collision, zones, curtain, group, doors, fids, lighting, cull, baked, staff, crowd };
   const start = Number(Q.get('stop')) || 0;
   // free-walk spawn: Gate K47 in the hall, looking out at the aircraft (the old first tour stop)
   const spawn = () => { const p = b2t(-18.4, 0.6, 1.56), l = b2t(-33.0, 9.0, 1.6), { yaw, pitch } = yawPitch(p, l);
@@ -461,6 +468,7 @@ async function boot() {
       if (!o.visible && !o.isLight) { restore.push([o, 'visible', false]); o.visible = true; }
     });
     staff?.update(0.016, camera);   // poses the skinned figures once
+    if (crowd) { crowd.group.visible = true; crowd.people.forEach((P) => P.mixer.update(0.016)); }
     staff?.people.forEach((P) => { if (!P.root.visible) { restore.push([P.root, 'visible', false]); P.root.visible = true; } });
     for (const lit of [true, false]) {
       sp.forEach((l) => { l.visible = lit; });
@@ -565,29 +573,33 @@ function updateCalm(dt, zid) {
 
 // ------------------------------------------------------------------------------------------------ spoken lines
 // The receptionist talks when Alexandra stands at the desk (arriving, and paying on the way out). Subtitle only.
-// A line can carry notifications (Kai 2026-12-06): small toasts under the relaxation bar naming what the moment gives
-// her ("+ Recognition"). She booked the Terminal Reset before the trip (Canva): reception welcomes her by name, already
-// knows her flight, has the massage ready and takes the time off her hands.
+// A line can carry notifications (Kai 2026-12-06): small toasts under the relaxation bar saying how she FEELS at that
+// moment of the story ("+ Recognised"; a leading '-' = a bad feeling, shown in red, for the stressful hall). She booked
+// the Terminal Reset before the trip (Canva): reception welcomes her by name, knows her flight, has the massage ready
+// and takes the time off her hands.
 const LINES = {
+  gate: { lines: [[1.6, null, ['-Exhausted', '-Stressed']]] },
+  departures: { lines: [[1.0, null, ['-Rushed']]] },
   reception: { who: 'Receptionist', lines: [
-    [0.6, 'Bonjour Alexandra, welcome to L\u2019Escale Herm\u00e8s. We\u2019re so happy to see you.'],
-    [4.8, 'We have your flight: Singapore, boarding in forty-five minutes.', ['Recognition']],
-    [8.8, 'Your Terminal Reset is ready. Your therapist is waiting for you.'],
-    [12.6, 'We\u2019ll keep an eye on the time, so you can relax and still board on time.', ['Safety', 'Stress release']]] },
-  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra. I\u2019m Awa, I\u2019ll be looking after you.'], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
-  checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?'], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.'],
-    [7.6, 'That\u2019s 355 euros. Bon voyage, Alexandra.']] },
-  // stops without words, only a notification
-  sauna: { lines: [[1.4, null, ['Warmth']]] },
-  out: { lines: [[1.2, null, ['On time']]] },
+    [0.6, 'Bonjour Alexandra, welcome to L\u2019Escale Herm\u00e8s. We\u2019re so happy to see you.', ['Welcomed']],
+    [4.8, 'We have your flight: Singapore, boarding in forty-five minutes.', ['Recognised']],
+    [8.8, 'Your Terminal Reset is ready. Your therapist is waiting for you.', ['Looked after']],
+    [12.6, 'We\u2019ll keep an eye on the time, so you can relax and still board on time.', ['Safe', 'Stress released']]] },
+  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra. I\u2019m Awa, I\u2019ll be looking after you.', ['At ease']], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
+  checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?', ['Listened to']], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.', ['Pampered']],
+    [7.6, 'That\u2019s 355 euros. Bon voyage, Alexandra.', ['Ready to fly']]] },
+  // stops without words, only a feeling
+  sauna: { lines: [[1.4, null, ['Warm']]] },
+  tea: { lines: [[1.4, null, ['Calm']]] },
+  out: { lines: [[1.2, null, ['On time', 'Refreshed']]] },
 };
 // notifications: stack under the relaxation bar, fade after ~3.4 s; the bar glows once with each one
 let toastEl = null;
 function notify(words) {
   if (!toastEl) toastEl = $('#toasts');
   words.forEach((w, k) => setTimeout(() => {
-    const el = document.createElement('div'); el.className = 'toast';
-    el.innerHTML = `<b>+</b><span>${esc(w)}</span>`;
+    const neg = w[0] === '-', el = document.createElement('div'); el.className = 'toast' + (neg ? ' neg' : '');
+    el.innerHTML = `<b>${neg ? '\u2212' : '+'}</b><span>${esc(neg ? w.slice(1) : w)}</span>`;
     toastEl.appendChild(el);
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
     if (calmEl) { calmEl.classList.remove('pulse'); void calmEl.offsetWidth; calmEl.classList.add('pulse'); }
@@ -598,7 +610,7 @@ let sayEl = null, sayStop = null, sayT = 0, sayIdx = -1;
 function updateSay(dt) {
   if (!sayEl) sayEl = $('#say');
   const st = world.tour.stops[world.tour.index];
-  const here = mode === 'guided' && !world.tour.moving && !cine && st && LINES[st.id] ? st.id : null;
+  const here = active && mode === 'guided' && !world.tour.moving && !cine && st && LINES[st.id] ? st.id : null;
   if (here !== sayStop) { sayStop = here; sayT = 0; sayIdx = -1; sayEl.classList.remove('on'); }
   if (!here) return;
   sayT += dt;
@@ -696,7 +708,7 @@ function runCine(dt) {
     if (t > 3.4 && !c.textSet) { txt.textContent = 'Thirty minutes later…'; txt.classList.add('on'); c.textSet = true; }
     if (t >= 5.4) txt.classList.remove('on');
     if (t > 3 && t < 6) calmTarget = .88;                     // the big exhale happens with the eyes closed
-    if (t > 7.6 && !c.toast) { c.toast = true; notify(['Relaxation']); }   // eyes open
+    if (t > 7.6 && !c.toast) { c.toast = true; notify(['Relaxed', 'Light']); }   // eyes open
     if (t > 8.2 && !c.cap2) { c.cap2 = true; caption.classList.remove('on');
       setTimeout(() => { setCaption({ time: '00:40', label: 'Treatment room', say: 'Eau d’Orange Verte still on her skin. She feels lighter.' }); caption.classList.add('on'); }, 350); }
     if (t >= 10.5) { c.phase = 'out'; c.pt = 0; }
@@ -787,6 +799,7 @@ function loop(now) {
         : { mode, vel: world.player.vel }); }
     if (!Q.has('nofids')) world.fids.update(now);
     world.staff?.update(dt, camera);
+    world.crowd?.update(dt, camera);
     world.lighting.update(camera.position, dt);
     // back-wing lift (Kai 2026-12-04 "improve lighting in the back"): the live look has no room lamps (perf), so the
     // small back rooms read dim under the lounge-captured fill. Ease the exposure up there instead (free on the M1).
