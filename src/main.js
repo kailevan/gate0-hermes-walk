@@ -351,6 +351,14 @@ async function boot() {
   const matReport = mats.report();
   scene.add(group);
   for (const f of ['dress.glb', 'merch.glb']) await addDress(loader, group, f);   // concourse dresser, merchandiser
+  // Kai 2026-12-07 ("never the exact same person twice"): the hall's frozen scans duplicate the walking crowd (Nathan,
+  // Sophia) and each other (a second Eric seated at K45, far copies of Dennis and Mei): hide those copies
+  for (const m of [...group.children]) {
+    const n = m.userData.dress && (Array.isArray(m.material) ? m.material[0] : m.material)?.name || '';
+    if (!/^M_dress_sf_person_/.test(n)) continue;
+    m.geometry.computeBoundingBox(); const c = m.geometry.boundingBox.getCenter(new THREE.Vector3());
+    if (/nathan|sophia/.test(n) || (/eric/.test(n) && c.z > 20) || (/dennis|mei/.test(n) && Math.abs(c.z) > 60)) group.remove(m);
+  }
   await applyLooks({ THREE, scene, group, renderer, Q, mats, baked });
   const doors = createDoors(doorMeshes);
   scene.add(doors.group);

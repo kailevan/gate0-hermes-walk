@@ -49,19 +49,22 @@ const SEEN = /^(concourse|apron|reception|lounge)/;
 // Standing travellers with their case on the floor beside them (Kai 2026-12-07), idle animations; clear of the guided
 // route (in: y -5.5..-1.5, out: y 1..3) and of the walking lanes. [x, y, face x, face y, body, idle clip, case side]
 const STANDERS = [
-  [-14.5, -3.4, -15.3, -2.8, 'rocketbox', 'Idle', 1], [-15.3, -2.8, -14.5, -3.4, 'sophia', 0, -1],   // a pair talking at the gate
-  [-13.6, -7.8, -22.0, -7.0, 'eric', 0, 1],                 // watching the planes
-  [-10.21, -7.69, -8.6, -5.6, 'nathan', 0, -1],                // checking the departures board
-  [-2.05, -6.6, 0.6, -6.6, 'rocketbox', 'Idle2', -1],       // at the Hermès window (south)
-  [-2.05, 6.15, 0.6, 6.0, 'sophia', 0, 1],                   // at the Hermès window (north)
-  [-7.4, 8.6, -7.0, 9.4, 'rocketbox', 'Idle3', -1], [-7.0, 9.4, -7.4, 8.6, 'eric', 0, 1],         // a pair further up the hall
-  [-7.39, -12.73, -3.0, -12.0, 'rocketbox', 'Idle', 1],
+  [-14.5, -3.4, -15.3, -2.8, 'rb:Male_Adult_04', 'Idle', 1], [-15.3, -2.8, -14.5, -3.4, 'rb:Female_Adult_12', 'Idle2', -1],   // a pair talking at the gate
+  [-13.6, -7.8, -22.0, -7.0, 'rb:Male_Adult_14', 'Idle3', 1],          // watching the planes
+  [-10.21, -7.69, -8.6, -5.6, 'rb:Female_Adult_03', 'Idle', -1],       // checking the departures board
+  [-2.05, -6.6, 0.6, -6.6, 'rb:Male_Adult_19', 'Idle2', -1],           // at the Hermès window (south)
+  [-2.05, 6.15, 0.6, 6.0, 'sophia', 0, 1],                             // at the Hermès window (north)
 ];
 // body, height, speed m/s, clip ('walk' | 'jog'), count
-const CAST = [
-  { body: 'nathan', h: 1.80, n: 3 }, { body: 'eric', h: 1.82, n: 3 }, { body: 'sophia', h: 1.68, n: 3 },
-  { body: 'rocketbox', h: 1.76, n: 3 }, { body: 'rocketbox', h: 1.76, n: 1, jog: true },   // one late passenger, running for the gate
-];
+// Kai 2026-12-07: "make sure you can't see the exact same one more than once": every person is a different body.
+// 'rb:<name>' = Microsoft Rocketbox adults (MIT) run through La Perle's webexport/10_character.py (Mixamo Walk / Jog /
+// Idle clips baked on each body) -> assets/crowd/rb/<name>.glb
+const RB = ['Female_Adult_02', 'Female_Adult_03', 'Female_Adult_05', 'Female_Adult_09', 'Female_Adult_12', 'Female_Adult_15',
+  'Male_Adult_02', 'Male_Adult_04', 'Male_Adult_06', 'Male_Adult_08', 'Male_Adult_12', 'Male_Adult_14', 'Male_Adult_19', 'Male_Adult_20'];
+const H = (b) => /Female|sophia/.test(b) ? 1.67 : 1.79;
+const CAST = ['nathan', 'rocketbox', 'rb:Female_Adult_02', 'rb:Female_Adult_05', 'rb:Female_Adult_09', 'rb:Female_Adult_15',
+  'rb:Male_Adult_02', 'rb:Male_Adult_08', 'rb:Male_Adult_12', 'rb:Male_Adult_20'].map((body) => ({ body, h: H(body), n: 1 }))
+  .concat([{ body: 'rb:Male_Adult_06', h: 1.79, n: 1, jog: true }]);   // one late passenger, running for the gate
 const b2t = (x, y) => new THREE.Vector3(x, 0, -y);
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
@@ -112,22 +115,37 @@ function clipSpeed(root, clip, footRe) {
   return sp.length ? sp[sp.length >> 1] : 1.3;
 }
 
+// crowd textures at 512 px (Kai's M1 has 8 GB shared memory; 14 Rocketbox bodies x 5 maps at 1k were ~375 MB of GPU
+// memory, the walkers are small on screen). Downscaled once per source texture through a canvas.
+const _small = new Map();
+function shrink(tex, max = 512) {
+  if (!tex || !tex.image || _small.has(tex)) return _small.get(tex) || tex;
+  const im = tex.image, w = im.width || im.videoWidth, h = im.height || im.videoHeight;
+  if (!w || Math.max(w, h) <= max) { _small.set(tex, tex); return tex; }
+  const k = max / Math.max(w, h), cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+  const t = new THREE.CanvasTexture(cv); t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT;
+  t.channel = tex.channel; t.generateMipmaps = true; tex.dispose(); _small.set(tex, t); return t;
+}
 function prepMaterials(root) {
   root.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = false; o.receiveShadow = false; o.frustumCulled = true;
     o.geometry.computeBoundingSphere(); o.geometry.boundingSphere.radius = Math.max(o.geometry.boundingSphere.radius, 120);
     const ms = Array.isArray(o.material) ? o.material : [o.material];
-    for (const m of ms) { if (!m) continue; m.roughness = Math.max(m.roughness ?? 0.8, 0.7); m.metalness = 0;
+    for (const m of ms) { if (!m) continue;
+      for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'aoMap', 'emissiveMap']) if (m[k]) m[k] = shrink(m[k]);
+      m.roughness = Math.max(m.roughness ?? 0.8, 0.7); m.metalness = 0;
       if (/opacity|hair/i.test(m.name || '')) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; } }
   });
 }
 
 export async function createCrowd(scene, loader, zoneAt = null) {
-  const [nathan, eric, sophia, rocket] = await Promise.all([
-    loader.loadAsync(BASE + 'nathan/scene.gltf'), loader.loadAsync(BASE + 'eric/scene.gltf'),
-    loader.loadAsync(BASE + 'sophia/scene.gltf'), loader.loadAsync(BASE + 'rocketbox_male07.glb'),
+  const [nathan, sophia, rocket, ...rbs] = await Promise.all([
+    loader.loadAsync(BASE + 'nathan/scene.gltf'), loader.loadAsync(BASE + 'sophia/scene.gltf'), loader.loadAsync(BASE + 'rocketbox_male07.glb'),
+    ...RB.map((n) => loader.loadAsync(BASE + 'rb/' + n + '.glb')),
   ].map((p) => p.catch((e) => { console.warn('[crowd]', e); return null; })));
+  const eric = null;
   const nWalk = nathan?.animations[0];
   const src = {
     nathan: nathan && { root: nathan.scene, clip: nWalk },
@@ -136,6 +154,8 @@ export async function createCrowd(scene, loader, zoneAt = null) {
     rocketbox: rocket && { root: rocket.scene, clip: rocket.animations.find((a) => /^walk$/i.test(a.name)),
       jog: rocket.animations.find((a) => /^jog$/i.test(a.name)) },
   };
+  RB.forEach((n, k) => { const g = rbs[k]; if (!g) return;
+    src['rb:' + n] = { root: g.scene, clip: g.animations.find((a) => /^walk$/i.test(a.name)), jog: g.animations.find((a) => /^jog$/i.test(a.name)), anims: g.animations }; });
   const group = new THREE.Group(); group.name = 'crowd';
   const people = [];
   const speedCache = new Map();
@@ -153,7 +173,7 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       root.scale.setScalar(s);
       const key = c.body + (c.jog ? ':jog' : '');
       // Rocketbox speeds were measured in La Perle (character.json clipSpeeds), the Renderpeople walk is measured here
-      if (!speedCache.has(key)) speedCache.set(key, c.body === 'rocketbox' ? (c.jog ? 1.57 : 1.45) * c.h / 1.76
+      if (!speedCache.has(key)) speedCache.set(key, /^(rocketbox|rb:)/.test(c.body) ? (c.jog ? 1.57 : 1.45) * c.h / 1.76
         : clipSpeed(root, clip, /ball_l_/i));
       const clipV = speedCache.get(key);                       // m/s at timeScale 1, at this scale
       const speed = c.jog ? 2.6 : 1.15 + rnd() * 0.4;          // brisk: people with a plane to catch
@@ -176,7 +196,8 @@ export async function createCrowd(scene, loader, zoneAt = null) {
   }
   // standers: idle clips (Sophia's own idle is renamed onto Nathan / Eric like the walk)
   const sIdle = sophia?.animations[0];
-  const idleOf = (body, name) => body === 'rocketbox' ? rocket?.animations.find((a) => a.name === name)
+  const idleOf = (body, name) => body.startsWith('rb:') ? src[body]?.anims.find((a) => a.name === name)
+    : body === 'rocketbox' ? rocket?.animations.find((a) => a.name === name)
     : body === 'sophia' ? sIdle : (sIdle && src[body] ? retarget(sIdle, sophia.scene, src[body].root) : null);
   const standers = [];
   for (const [x, y, fx, fy, body, clipName, side] of STANDERS) {
