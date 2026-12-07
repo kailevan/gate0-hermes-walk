@@ -49,11 +49,12 @@ const SEEN = /^(concourse|apron|reception|lounge)/;
 // Standing travellers with their case on the floor beside them (Kai 2026-12-07), idle animations; clear of the guided
 // route (in: y -5.5..-1.5, out: y 1..3) and of the walking lanes. [x, y, face x, face y, body, idle clip, case side]
 const STANDERS = [
-  [-14.5, -3.4, -15.3, -2.8, 'rb:Male_Adult_04', 'Idle', 1], [-15.3, -2.8, -14.5, -3.4, 'rb:Female_Adult_12', 'Idle2', -1],   // a pair talking at the gate
-  [-13.6, -7.8, -22.0, -7.0, 'rb:Male_Adult_14', 'Idle3', 1],          // watching the planes
+  [-14.5, -3.4, -15.3, -2.8, 'rb:Female_Adult_05', 'Idle', 1], [-15.3, -2.8, -14.5, -3.4, 'rb:Female_Adult_12', 'Idle2', -1],   // a pair talking at the gate
+  [-13.6, -7.8, -22.0, -7.0, 'rb:Female_Adult_02', 'Idle3', 1],        // watching the planes
   [-10.21, -7.69, -8.6, -5.6, 'rb:Female_Adult_03', 'Idle', -1],       // checking the departures board
   [-2.05, -6.6, 0.6, -6.6, 'rb:Male_Adult_19', 'Idle2', -1],           // at the Hermès window (south)
   [-2.05, 6.15, 0.6, 6.0, 'sophia', 0, 1],                             // at the Hermès window (north)
+  [-7.4, 8.6, -7.0, 9.4, 'rb:Female_Adult_09', 'Idle3', -1], [-7.0, 9.4, -7.4, 8.6, 'rb:Female_Adult_15', 'Idle', 1],   // a pair further up the hall
 ];
 // body, height, speed m/s, clip ('walk' | 'jog'), count
 // Kai 2026-12-07: "make sure you can't see the exact same one more than once": every person is a different body.
@@ -62,8 +63,10 @@ const STANDERS = [
 const RB = ['Female_Adult_02', 'Female_Adult_03', 'Female_Adult_05', 'Female_Adult_09', 'Female_Adult_12', 'Female_Adult_15',
   'Male_Adult_02', 'Male_Adult_04', 'Male_Adult_06', 'Male_Adult_08', 'Male_Adult_12', 'Male_Adult_14', 'Male_Adult_19', 'Male_Adult_20'];
 const H = (b) => /Female|sophia/.test(b) ? 1.67 : 1.79;
-const CAST = ['nathan', 'rocketbox', 'rb:Female_Adult_02', 'rb:Female_Adult_05', 'rb:Female_Adult_09', 'rb:Female_Adult_15',
-  'rb:Male_Adult_02', 'rb:Male_Adult_08', 'rb:Male_Adult_12', 'rb:Male_Adult_20'].map((body) => ({ body, h: H(body), n: 1 }))
+// Kai 2026-12-07 "some walk in a very weird way": the Mixamo walk on the female Rocketbox bodies kicks the heel high
+// behind (it was captured on a man), so the women stand (idles look natural) and the men walk.
+const CAST = ['nathan', 'rocketbox', 'rb:Male_Adult_02', 'rb:Male_Adult_04', 'rb:Male_Adult_08', 'rb:Male_Adult_12',
+  'rb:Male_Adult_14', 'rb:Male_Adult_20'].map((body) => ({ body, h: H(body), n: 1 }))
   .concat([{ body: 'rb:Male_Adult_06', h: 1.79, n: 1, jog: true }]);   // one late passenger, running for the gate
 const b2t = (x, y) => new THREE.Vector3(x, 0, -y);
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -176,7 +179,7 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       if (!speedCache.has(key)) speedCache.set(key, /^(rocketbox|rb:)/.test(c.body) ? (c.jog ? 1.57 : 1.45) * c.h / 1.76
         : clipSpeed(root, clip, /ball_l_/i));
       const clipV = speedCache.get(key);                       // m/s at timeScale 1, at this scale
-      const speed = c.jog ? 2.6 : 1.15 + rnd() * 0.4;          // brisk: people with a plane to catch
+      const speed = c.jog ? 2.6 : 1.2 + rnd() * 0.25;          // brisk but natural (clip ~1.34-1.45 m/s at scale 1)
       act.timeScale = speed / Math.max(0.3, clipV);
       act.time = rnd() * clip.duration;
       const lift = -box.min.y * s;
@@ -272,7 +275,7 @@ export async function createCrowd(scene, loader, zoneAt = null) {
       let d = want - P.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       P.yaw += d * (1 - Math.exp(-6 * dt));
       place(P);
-      P.act.timeScale = (Math.hypot(vx, vy) / P.speed) * (P.baseTS ??= P.act.timeScale);
+      P.act.timeScale = THREE.MathUtils.clamp(Math.hypot(vx, vy) / P.speed, 0.85, 1.05) * (P.baseTS ??= P.act.timeScale);   // no sudden pace changes
       P.mixer.update(dt);
     }
     for (const T of standers) T.mixer.update(dt);

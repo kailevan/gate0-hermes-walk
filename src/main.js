@@ -593,7 +593,7 @@ const LINES = {
     [4.8, 'We have your flight: Singapore, boarding in forty-five minutes.', ['Recognised']],
     [8.8, 'You can freshen up in the changing room, then your treatment is ready.', ['Looked after']],
     [12.6, 'We\u2019ll keep an eye on the time, so you can relax and still board on time.', ['Safe', 'Stress released']]] },
-  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra. I\u2019m Awa, I\u2019ll be looking after you.', ['At ease']], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
+  treatment: { who: 'Therapist', lines: [[0.5, 'Bonjour Alexandra, welcome. Please, come in.', ['At ease']], [3.6, 'Please, sit down on the table whenever you\u2019re ready.']] },
   checkout: { who: 'Receptionist', lines: [[0.6, 'How was the Terminal Reset?', ['Listened to']], [3.6, 'This is the Eau d\u2019Orange Verte we used, and the Plein Air for the flight.', ['Pampered']],
     [7.6, 'That\u2019s 355 euros. Bon voyage, Alexandra.', ['Ready to fly']]] },
   // stops without words, only a feeling
