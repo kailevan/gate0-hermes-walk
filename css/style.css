@@ -111,7 +111,7 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   color: rgba(255, 252, 247, .95); opacity: 0; transition: opacity .8s ease; }
 #calm.on { opacity: 1; }
 .calm-who { font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: rgba(255, 252, 247, .78); align-self: center; }
-.calm-word { font: italic 440 21px/1 var(--serif); text-align: right; }
+.calm-word { font: 300 20px/1 var(--sans); letter-spacing: .01em; text-align: right; }   /* Kai 2026-12-07: Manrope like hermes.com, no italic serif */
 .calm-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 252, 247, .2); position: relative; overflow: hidden; }
 .calm-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; width: calc(var(--v, 0) * 100%); background: var(--col, #c8432f); box-shadow: 0 0 10px var(--col, #c8432f); }   /* red = stressed -> amber -> green = relaxed (Kai round 5) */
 
@@ -122,7 +122,7 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   background: rgba(24, 21, 18, .42); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   font: 700 10px/1 var(--sans); letter-spacing: 1px; text-transform: uppercase; color: rgba(255, 252, 247, .95);
   opacity: 0; transform: translateY(-8px); transition: opacity .55s ease, transform .55s cubic-bezier(.2, .7, .2, 1); }
-.toast b { font: italic 440 17px/10px var(--serif); color: #9fd27e; text-transform: none; letter-spacing: 0; }
+.toast b { font: 500 15px/10px var(--sans); color: #9fd27e; text-transform: none; letter-spacing: 0; }
 .toast.neg b { color: #ef7a5c; font-style: normal; }
 .toast.on { opacity: 1; transform: translateY(0); }
 .toast.out { opacity: 0; transform: translateY(-4px); }
@@ -135,7 +135,7 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
 #say.on { opacity: 1; transform: translate(-50%, 0); }
 #say span { display: block; }
 .say-who { font: 400 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: #f3b98f; margin-bottom: 9px; text-shadow: 0 1px 10px rgba(0,0,0,.5); }
-.say-line { font: italic 440 24px/1.3 var(--serif); color: #fffaf3; text-shadow: 0 1px 14px rgba(0, 0, 0, .55), 0 0 2px rgba(0,0,0,.4); }
+.say-line { font: 400 21px/1.4 var(--sans); letter-spacing: .005em; color: #fffaf3; text-shadow: 0 1px 14px rgba(0, 0, 0, .55), 0 0 2px rgba(0,0,0,.4); }
 
 /* eyes closing during the massage */
 #eyes { position: fixed; inset: 0; z-index: 7; pointer-events: none; display: flex; align-items: center; justify-content: center; --c: 0; }
@@ -143,6 +143,6 @@ canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: b
   transition: none; border-radius: 0 0 50% 50% / 0 0 22% 22%; }
 #eyes::before { top: 0; transform: translateY(calc((var(--c) - 1) * 100%)); }
 #eyes::after { bottom: 0; transform: translateY(calc((1 - var(--c)) * 100%)); border-radius: 50% 50% 0 0 / 22% 22% 0 0; }
-.eyes-text { position: relative; z-index: 1; margin: 0; font: italic 440 26px/1.3 var(--serif); color: rgba(255, 245, 232, .88); letter-spacing: .02em;
+.eyes-text { position: relative; z-index: 1; margin: 0; font: 300 24px/1.3 var(--sans); color: rgba(255, 245, 232, .88); letter-spacing: .02em;
   opacity: 0; transition: opacity 1.2s ease; }
 .eyes-text.on { opacity: 1; }
